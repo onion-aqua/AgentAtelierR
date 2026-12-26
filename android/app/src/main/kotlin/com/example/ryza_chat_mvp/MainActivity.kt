@@ -1,6 +1,7 @@
 package com.example.ryza_chat_mvp
 
 import android.Manifest
+import android.app.AlertDialog
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.location.Location
@@ -11,6 +12,7 @@ import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
+import android.system.ErrnoException
 import androidx.core.app.ActivityCompat
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
@@ -31,7 +33,29 @@ class MainActivity : FlutterActivity() {
     private var companionStartedForActivity = false
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
+        // The legacy plugin starts parsing its XML as soon as it is registered.
+        try {
+            ConversationPreferencesMigration.stageLargeFile(applicationContext)
+        } catch (_: ErrnoException) {
+            // Registering plugins now would start loading the oversized XML.
+            // A new Activity retries staging after space has been freed.
+            mainHandler.post {
+                if (!isFinishing && !isDestroyed) {
+                    AlertDialog.Builder(this)
+                        .setMessage("无法准备本地记录，原文件已保留。请检查剩余存储空间后重试。")
+                        .setPositiveButton("重试") { _, _ -> recreate() }
+                        .setNegativeButton("退出") { _, _ -> finish() }
+                        .setCancelable(false)
+                        .show()
+                }
+            }
+            return
+        }
         super.configureFlutterEngine(flutterEngine)
+        ConversationPreferencesMigration.register(
+            applicationContext,
+            flutterEngine.dartExecutor.binaryMessenger,
+        )
         realtimePcmBridge?.dispose()
         realtimePcmBridge = RealtimePcmBridge(applicationContext, flutterEngine.dartExecutor.binaryMessenger)
         companionRuntimeBridge?.dispose()

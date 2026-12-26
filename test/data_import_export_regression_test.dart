@@ -119,6 +119,31 @@ void main() {
     },
   );
 
+  test(
+    'Ryza is not activated while the previous chat is still on disk',
+    () async {
+      final store = _DelayedSlotStore();
+      await store.setValue(
+        'String',
+        'flutter.active_character_id_v1',
+        'sophie',
+      );
+      SharedPreferencesStorePlatform.instance = store;
+      final controller = await create();
+      expect(controller.activeCharacterId, CharacterRuntimeIds.sophie);
+      store.delayNextWrite('chat_messages');
+      await controller.setActiveCharacter(CharacterRuntimeIds.ryza);
+      await store.writeStarted;
+      expect(
+        (await store.getAll())['flutter.active_character_id_v1'],
+        'sophie',
+      );
+      store.releaseWrite();
+      await Future<void>.delayed(Duration.zero);
+      expect((await store.getAll())['flutter.active_character_id_v1'], 'ryza');
+    },
+  );
+
   for (final raw in [
     '{"messages":[]}',
     '[{"text":123,"isUser":true}]',

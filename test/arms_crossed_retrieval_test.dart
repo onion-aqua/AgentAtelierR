@@ -120,7 +120,12 @@ void main() {
     (
       skin: 'crf_skn_002_0001_01',
       pose: 'motion_A_001_idle',
-      eligible: {'grp_b_05', 'grp_fg_023'},
+      eligible: {'grp_fg_023'},
+    ),
+    (
+      skin: 'crf_skn_002_0009_01',
+      pose: 'motion_A_001_idle',
+      eligible: {'grp_fg_023'},
     ),
     (
       skin: 'crf_skn_002_0001_01',
@@ -188,9 +193,9 @@ void main() {
           // Stress the same selector with 38k repeated chest-area combinations.
           // These index-only copies use real safe non-crossing semantics; they
           // are not played and do not claim to be 38k independent animations.
-          final decoy = catalogue.containsKey('grp_b_07')
-              ? catalogue['grp_b_07']!
-              : catalogue['grp_fg_000'] ?? '双手自然放置';
+          final decoy = catalogue[configuration.skin.endsWith('_99')
+              ? 'grp_fg_000'
+              : 'grp_fg_022']!;
           final crowdedCatalogue = {
             ...catalogue,
             for (var i = 0; i < 38000; i++)

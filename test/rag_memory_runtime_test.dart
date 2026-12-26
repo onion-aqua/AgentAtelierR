@@ -14,6 +14,29 @@ const _red = RagMemoryDocument(
 );
 
 void main() {
+  test('coalescing compares pending text and IDs without delimiters', () async {
+    final gate = Completer<List<List<double>>>();
+    final encoded = <String>[];
+    final runtime = RagMemoryRuntime(
+      embed: (texts) async {
+        encoded.addAll(texts);
+        if (encoded.length == 1) return gate.future;
+        return texts.map((_) => [1.0, 0.0]).toList();
+      },
+    );
+    addTearDown(runtime.dispose);
+    Future<void> prepare(List<RagMemoryDocument> docs) =>
+        runtime.prepare(query: 'qa', documents: docs, isCurrent: () => true);
+    final first = prepare([const RagMemoryDocument(id: 'a', text: 'b:c')]);
+    final duplicate = prepare([const RagMemoryDocument(id: 'a', text: 'b:c')]);
+    final changed = prepare([const RagMemoryDocument(id: 'a:b', text: 'c')]);
+    gate.complete([
+      [1.0, 0.0],
+    ]);
+    await Future.wait([first, duplicate, changed]);
+    expect(encoded, ['qa', 'b:c', 'c']);
+  });
+
   test(
     'large archives retain query priority without cache thrashing',
     () async {

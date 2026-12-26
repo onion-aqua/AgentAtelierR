@@ -114,6 +114,27 @@ void main() {
     expect(result, {0: '[face:happy/strong]', 2: '[face:shy]'});
   });
 
+  test('each facial transition uses the source line id across translations', () async {
+    const source = '旁白：她移开目光。\n莱莎：哪里有。\n译文：No way.\n莱莎：好啦，是有点开心。';
+    final result = await ExpressionPlannerTool().plan(
+      userInput: '调得真好。',
+      source: source,
+      ids: [1, 3],
+      currentFace: 'neutral',
+      currentIntensity: 'normal',
+      intensities: const {'shy': ['weak', 'normal'], 'happy': ['normal']},
+      sharedContext: const {'current_reply': source, 'user_intent_text': '调得真好。'},
+      complete: (messages) async {
+        final input = jsonDecode(messages.last['content']!) as Map;
+        expect(input['reply'], '[id:0]旁白：她移开目光。\n[id:1]莱莎：哪里有。\n[id:3]莱莎：好啦，是有点开心。');
+        expect(input['line_ids'], [1, 3]);
+        expect(input['shared_context'], isEmpty);
+        return '{"segments":[{"id":1,"face":"shy","intensity":"weak"},{"id":3,"face":"happy"}]}';
+      },
+    );
+    expect(result, {1: '[face:shy/weak]', 3: '[face:happy]'});
+  });
+
   test('posture switch suppresses actions from previous snapshot', () async {
     final result = await ActionPlannerTool().plan(
       userInput: '盘腿坐',

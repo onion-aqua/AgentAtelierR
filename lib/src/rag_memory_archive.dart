@@ -27,9 +27,13 @@ class RagArchiveTurn {
         (value['sequence'] as int) < 1) {
       throw const FormatException('RAG 对话归档格式无效');
     }
-    String read(String key) {
+    String read(String key, {bool transcript = false}) {
       final text = value[key];
-      if (text is! String || text.trim().isEmpty || text.length > 200000) {
+      // put() preserves entire messages. A long transcript must round-trip
+      // without invalidating all earlier turns on the next cold start.
+      if (text is! String ||
+          text.trim().isEmpty ||
+          (!transcript && text.length > 200000)) {
         throw const FormatException('RAG 对话归档内容无效');
       }
       return text;
@@ -38,8 +42,8 @@ class RagArchiveTurn {
     return RagArchiveTurn(
       turnId: read('turn_id'),
       messageId: read('message_id'),
-      user: read('user'),
-      assistant: read('assistant'),
+      user: read('user', transcript: true),
+      assistant: read('assistant', transcript: true),
       sequence: value['sequence'] as int,
       recordedAt: read('recorded_at'),
     );

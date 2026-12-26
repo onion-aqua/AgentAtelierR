@@ -63,13 +63,18 @@ Map<String, Uint8List> decodeSkinZip(Uint8List bytes) {
       gesture['emotionalGesture']['MotionGroups'] is! List) {
     throw const FormatException('Invalid gesture mapping');
   }
-  // Spine 4.2 binary header: 8-byte hash followed by varint UTF-8 version.
+  // Spine binary header: 8-byte hash followed by varint UTF-8 version.
   final skeleton = files['$base.skel']!;
   if (skeleton.length < 14 ||
       skeleton[8] < 4 ||
       skeleton[8] > 32 ||
-      String.fromCharCodes(skeleton.sublist(9, 13)) != '4.2.') {
-    throw const FormatException('Only Spine 4.2 skeletons are supported');
+      !const [
+        '4.2.',
+        '4.3.',
+      ].contains(String.fromCharCodes(skeleton.sublist(9, 13)))) {
+    throw const FormatException(
+      'Only Spine 4.2 and 4.3 skeletons are supported',
+    );
   }
   final dimensions = pngSize(files['$base.png']!);
   final declaredSize = RegExp(
@@ -115,7 +120,7 @@ Map<String, Uint8List> decodeSkinZip(Uint8List bytes) {
   return (width, height);
 }
 
-class LocalSkinStore {
+class LocalSkinStore extends ChangeNotifier {
   LocalSkinStore._();
   @visibleForTesting
   factory LocalSkinStore.forTesting() => LocalSkinStore._();
@@ -243,6 +248,8 @@ class LocalSkinStore {
 
   bool hasTexture(String id) => _textures.containsKey(id);
   bool usesTexture(String id) => _textures[id]?['enabled'] == true;
+  bool textureNeedsReimport(String id) =>
+      _textures[id]?['layoutChanged'] == true;
 
   Future<void> _deleteUnreferencedTexture(
     String? fileName,
@@ -259,13 +266,16 @@ class LocalSkinStore {
     } on FileSystemException {
       // A leftover local file is harmless once no saved texture refers to it.
     }
+    final atlas = File('${_root!.path}/$fileName.atlas');
+    if (await atlas.exists()) await atlas.delete();
   }
 
   Future<void> importTexture(
     String id,
     Uint8List bytes,
-    Uint8List original,
-  ) async {
+    Uint8List original, {
+    Uint8List? atlas,
+  }) async {
     await initialize();
     if (!_safe(id) ||
         bytes.length > maxSkinImportBytes ||
@@ -283,9 +293,12 @@ class LocalSkinStore {
     }
     final textureFile = File('${_root!.path}/$file.png');
     await textureFile.writeAsBytes(bytes, flush: true);
+    if (atlas != null) {
+      await File('${_root!.path}/$file.atlas').writeAsBytes(atlas, flush: true);
+    }
     final next = {
       ..._textures,
-      id: {'file': file, 'enabled': true},
+      id: {'file': file, 'enabled': true, if (atlas != null) 'hasAtlas': true},
     };
     try {
       if (!await _prefs!.setString('localSkinTextures', jsonEncode(next))) {
@@ -314,6 +327,7 @@ class LocalSkinStore {
 
   Future<void> setTextureEnabled(String id, bool enabled) async {
     if (!hasTexture(id)) return;
+    if (enabled && textureNeedsReimport(id)) return;
     final next = {
       ..._textures,
       id: {..._textures[id]!, 'enabled': enabled},
@@ -324,8 +338,29 @@ class LocalSkinStore {
     _textures[id] = next[id]!;
   }
 
-  Future<Uint8List?> textureFor(String id) async {
+  Future<Uint8List?> textureFor(
+    String id, {
+    Uint8List? currentAtlas,
+    bool upgradedBuiltIn = false,
+  }) async {
     if (!usesTexture(id)) return null;
+    final record = _textures[id]!;
+    if (currentAtlas != null) {
+      final savedAtlas = File('${_root!.path}/${record['file']}.atlas');
+      final hasAtlas = record['hasAtlas'] == true && await savedAtlas.exists();
+      if ((!hasAtlas && upgradedBuiltIn) ||
+          (hasAtlas &&
+              !listEquals(await savedAtlas.readAsBytes(), currentAtlas))) {
+        final nextRecord = {...record, 'enabled': false, 'layoutChanged': true};
+        final next = {..._textures, id: nextRecord};
+        if (!await _prefs!.setString('localSkinTextures', jsonEncode(next))) {
+          throw const FileSystemException('Could not save texture settings');
+        }
+        _textures[id] = nextRecord;
+        notifyListeners();
+        return null;
+      }
+    }
     final file = File('${_root!.path}/${_textures[id]!['file']}.png');
     return await file.exists() ? file.readAsBytes() : null;
   }

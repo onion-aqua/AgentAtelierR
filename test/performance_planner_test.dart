@@ -8,7 +8,61 @@ import 'package:ryza_chat_mvp/src/chat_segments.dart';
 import 'package:ryza_chat_mvp/src/character_expression.dart';
 
 void main() {
+  test('a late plan retains faces across idle poses without replaying stale limbs', () {
+    CharacterPerformancePromptContext snapshot(String skin, int revision) =>
+        CharacterPerformancePromptContext(
+          appearanceId: skin,
+          posture: 'sitting_normal',
+          revision: revision,
+          resourcesReady: true,
+          playableActionDescriptions: const {},
+        );
+    const text = '旁白：她低下头。\n莱莎：[face:shy/weak][action:grp_fg_111]谢谢。\n'
+        '莱莎：[face:tease][action:none][posture:sitting_agura]逗你的！';
+    final original = snapshot('seated_01', 1);
+    String resolve(String skin, int rev) =>
+        PerformancePlanner.forCurrentCapabilities(
+          text, original: original, current: snapshot(skin, rev),
+        );
+    expect(resolve('seated_01', 1), text);
+    expect(resolve('seated_01', 2),
+        '旁白：她低下头。\n莱莎：[face:shy/weak]谢谢。\n莱莎：[face:tease]逗你的！');
+    expect(resolve('standing_99', 2),
+        '旁白：她低下头。\n莱莎：谢谢。\n莱莎：逗你的！');
+  });
   TestWidgetsFlutterBinding.ensureInitialized();
+  test('an idle reroll preserves a still-playable requested gesture', () {
+    CharacterPerformancePromptContext snapshot(
+      String posture,
+      int revision,
+      String supportDescription,
+    ) =>
+        CharacterPerformancePromptContext(
+          appearanceId: 'sofa',
+          posture: posture,
+          revision: revision,
+          resourcesReady: true,
+          playableActionDescriptions: const {},
+          playableMotionGroupDescriptions: {
+            'grp_fg_031': '拍手',
+            'grp_fg_025': supportDescription,
+          },
+        );
+
+    final original = snapshot('sitting_normal', 1, '左手撑住沙发');
+    const plan = '莱莎：[face:happy][action:grp_fg_031]好呀！\n'
+        '莱莎：[face:neutral][action:grp_fg_025]坐好了。';
+    String resolve(String posture) => PerformancePlanner.forCurrentCapabilities(
+      plan,
+      original: original,
+      current: snapshot(posture, 2, '右手撑住沙发'),
+    );
+
+    expect(resolve('sitting_normal'), contains('[action:grp_fg_031]'));
+    expect(resolve('sitting_normal'), isNot(contains('[action:grp_fg_025]')));
+    expect(resolve('sitting_agura'), isNot(contains('[action:')));
+    expect(resolve('sitting_agura'), contains('[face:happy]'));
+  });
   test('independent planner intensity survives parsing and is hidden from speech', () async {
     final capabilities = CharacterPerformancePromptContext(
       appearanceId: 'test',

@@ -175,6 +175,9 @@ class _SkinImportControlsState extends State<SkinImportControls> {
       appearance.assetName,
       bytes,
       pngs.single.value,
+      atlas: files.entries
+          .firstWhere((entry) => entry.key.endsWith('.atlas'))
+          .value,
     );
     ProtectedCharacterAssets.clearCache();
     if (mounted) widget.onTextureChanged(appearance);

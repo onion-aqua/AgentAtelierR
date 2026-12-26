@@ -16,6 +16,72 @@ List<int> _ordinals(List<SpeechPerformanceDispatchCue> cues) =>
     cues.map((cue) => cue.ordinal).toList();
 
 void main() {
+  group('SpeechPerformancePlayback', () {
+    const cues = [
+      (ordinal: 0, performance: _first),
+      (ordinal: 1, performance: _second),
+      (ordinal: 2, performance: _third),
+    ];
+    const hold = Duration(seconds: 3);
+    late SpeechPerformancePlayback playback;
+    late List<(RyzaPerformanceSegment, bool)> presented;
+    var current = true;
+
+    setUp(() {
+      current = true;
+      presented = [];
+      playback = SpeechPerformancePlayback(
+        present: (cue, {required showFace}) => presented.add((cue, showFace)),
+        holdFor: (text) => text == _first.speechText ? hold * 2 : hold,
+        isCurrent: () => current,
+      );
+    });
+    tearDown(() => playback.cancelPending());
+
+    testWidgets('silent lines get individual reading time', (tester) async {
+      playback.playSilently(cues);
+      expect(presented, [(_first, true)]);
+      await tester.pump(hold);
+      expect(presented, [(_first, true)]);
+      await tester.pump(hold);
+      expect(presented, [(_first, true), (_second, true)]);
+      await tester.pump(hold);
+      expect(presented, [(_first, true), (_second, true), (_third, true)]);
+    });
+
+    testWidgets('cancelling a turn drops its pending lines', (tester) async {
+      playback.playSilently(cues);
+      playback.cancelPending();
+      await tester.pump(hold * 3);
+      expect(presented, [(_first, true)]);
+    });
+
+    testWidgets('replacing the character drops its pending lines', (
+      tester,
+    ) async {
+      playback.playSilently(cues);
+      current = false;
+      await tester.pump(hold * 2);
+      expect(presented, [(_first, true)]);
+    });
+
+    test('late actions are delivered with only the current face', () {
+      playback.followSpeech(cues.take(2).toList(), 1);
+      expect(presented, [(_first, false), (_second, true)]);
+    });
+
+    test('another speaker keeps the current face', () {
+      playback.followSpeech([cues.first], null);
+      expect(presented, [(_first, false)]);
+    });
+
+    test('a skipped earlier line does not rewind the speaking face', () {
+      playback.followSpeech([cues[1]], 1);
+      playback.playSilently([cues.first, cues.last]);
+      expect(presented, [(_second, true), (_first, false), (_third, true)]);
+    });
+  });
+
   group('SpeechPerformanceDispatch', () {
     test(
       'plan arriving after audio completes still dispatches the gesture',

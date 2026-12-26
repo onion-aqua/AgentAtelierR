@@ -19,3 +19,19 @@ TrackEntry transitionCharacterTrack(
   }
   return entry..setMixDuration(mixDuration);
 }
+
+/// Plays an authored eye gesture and holds its resting eye on the same track.
+void playCharacterEyeSequence(
+  AnimationState state, {
+  required Animation entrance,
+  required String rest,
+  required int repeats,
+  required double mixDuration,
+}) {
+  state.setAnimation(11, entrance, repeats > 1)
+    ..setMixBlend(MixBlend.replace)
+    ..setMixDuration(mixDuration);
+  state.addAnimationByName(11, rest, true, entrance.getDuration() * repeats)
+    ..setMixBlend(MixBlend.replace)
+    ..setMixDuration(mixDuration);
+}

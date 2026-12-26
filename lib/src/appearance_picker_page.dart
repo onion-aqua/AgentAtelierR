@@ -54,6 +54,17 @@ class _AppearancePickerPageState extends State<AppearancePickerPage> {
       _appearances.indexWhere((item) => item.id == widget.selectedId),
     );
     _lastFocusedIndex = _focusedIndex;
+    LocalSkinStore.instance.addListener(_handleTextureLayoutChanged);
+  }
+
+  void _handleTextureLayoutChanged() {
+    if (mounted) setState(() {});
+  }
+
+  @override
+  void dispose() {
+    LocalSkinStore.instance.removeListener(_handleTextureLayoutChanged);
+    super.dispose();
   }
 
   void _focus(int index) {
@@ -391,6 +402,10 @@ class _AppearancePickerPageState extends State<AppearancePickerPage> {
                                 .hasTexture(_appearances[index].assetName),
                             usesImportedTexture: LocalSkinStore.instance
                                 .usesTexture(_appearances[index].assetName),
+                            textureNeedsReimport: LocalSkinStore.instance
+                                .textureNeedsReimport(
+                                  _appearances[index].assetName,
+                                ),
                             onTextureSelected: (enabled) => _setTextureEnabled(
                               _appearances[index],
                               enabled,
@@ -453,6 +468,7 @@ class _OutfitCard extends StatelessWidget {
     required this.onTap,
     required this.hasImportedTexture,
     required this.usesImportedTexture,
+    required this.textureNeedsReimport,
     required this.onTextureSelected,
     required this.onTextureDelete,
   });
@@ -467,6 +483,7 @@ class _OutfitCard extends StatelessWidget {
   final VoidCallback onTap;
   final bool hasImportedTexture;
   final bool usesImportedTexture;
+  final bool textureNeedsReimport;
   final ValueChanged<bool> onTextureSelected;
   final VoidCallback onTextureDelete;
 
@@ -536,9 +553,13 @@ class _OutfitCard extends StatelessWidget {
                       'Choose texture',
                       'テクスチャを選択',
                     ),
-                    icon: const Icon(
-                      Icons.layers_outlined,
-                      color: Colors.white,
+                    icon: Icon(
+                      textureNeedsReimport
+                          ? Icons.warning_amber_rounded
+                          : Icons.layers_outlined,
+                      color: textureNeedsReimport
+                          ? Colors.amberAccent
+                          : Colors.white,
                     ),
                     onSelected: onTextureSelected,
                     itemBuilder: (menuContext) => [
@@ -551,6 +572,7 @@ class _OutfitCard extends StatelessWidget {
                       ),
                       PopupMenuItem<bool>(
                         value: true,
+                        enabled: !textureNeedsReimport,
                         child: Row(
                           children: [
                             SizedBox(
@@ -586,6 +608,17 @@ class _OutfitCard extends StatelessWidget {
                           ],
                         ),
                       ),
+                      if (textureNeedsReimport)
+                        PopupMenuItem<bool>(
+                          enabled: false,
+                          child: Text(
+                            language.text(
+                              '皮肤资源已更新，请重新导入贴图。原图仍保留。',
+                              'Outfit resources changed. Import the texture again; your original file is kept.',
+                              '衣装データが更新されました。テクスチャを再読み込みしてください。元の画像は保存されています。',
+                            ),
+                          ),
+                        ),
                     ],
                   ),
                 ),
@@ -610,7 +643,13 @@ class _OutfitCard extends StatelessWidget {
                     if (!compact) ...[
                       const SizedBox(height: 3),
                       Text(
-                        appearance.description,
+                        textureNeedsReimport
+                            ? language.text(
+                                '皮肤资源已更新，请重新导入贴图',
+                                'Outfit resources changed; import the texture again',
+                                '衣装データが更新されました。テクスチャを再読み込みしてください',
+                              )
+                            : appearance.description,
                         maxLines: 2,
                         overflow: TextOverflow.ellipsis,
                         style: const TextStyle(

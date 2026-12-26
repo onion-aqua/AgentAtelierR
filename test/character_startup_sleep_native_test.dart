@@ -17,6 +17,8 @@ void main() {
     '0005_01',
     '0006_01',
     '0007_01',
+    '0008_01',
+    '0009_01',
   ]) {
     final skin = 'crf_skn_002_$id';
     final root = 'assets/character/ryza/$skin/$skin';

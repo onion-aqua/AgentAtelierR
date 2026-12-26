@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -71,6 +72,124 @@ void main() {
       messenger.setMockMethodCallHandler(MethodChannel(name), null);
     }
     if (await root.exists()) await root.delete(recursive: true);
+  });
+
+  for (final bubbleStyle in [false, true]) {
+    testWidgets(
+      'latest-message divider marks one streamed reply in ${bubbleStyle ? 'bubble' : 'classic'} chat',
+      (tester) async {
+        final ai = _DividerAiClient();
+        final controller = await _mountChat(
+          tester,
+          root,
+          bubbleStyle: bubbleStyle,
+          aiClient: ai,
+        );
+        final divider = find.byKey(
+          const ValueKey('chat-latest-message-divider'),
+        );
+        controller.addUserMessage('历史问题');
+        controller.addAssistantMessage('苏菲：这是历史消息。');
+        await _expandConversation(tester);
+        expect(divider, findsNothing);
+
+        Future<void> send(String text, int turn) async {
+          await tester.enterText(_ordinaryInput(), text);
+          await tester.tap(find.byKey(const ValueKey('chat-send-button')));
+          await _pumpUntil(tester, () => ai.streams.length == turn);
+          await tester.pump();
+          expect(divider, findsNothing);
+        }
+
+        await send('今天去哪里散步？', 1);
+        ai.streams.last.add('苏菲：我们去花园吧。');
+        await _pumpUntil(tester, () => divider.evaluate().isNotEmpty);
+        final first = controller.messages.last.id;
+        ai.streams.last.add('\n旁白：她望向窗外。\n苏菲：那里有很多花。');
+        await tester.pump();
+        expect(divider, findsOneWidget);
+        expect(
+          find.ancestor(of: divider, matching: find.byKey(ValueKey(first))),
+          findsOneWidget,
+        );
+        final dividerRect = tester.getRect(divider);
+        final firstLine = find.text('我们去花园吧。');
+        expect(
+          dividerRect.bottom,
+          lessThanOrEqualTo(tester.getTopLeft(firstLine).dy),
+        );
+
+        for (final preference in [
+          AppThemePreference.light,
+          AppThemePreference.dark,
+        ]) {
+          controller.setThemePreference(preference);
+          for (final glass in [false, true]) {
+            controller.setLiquidGlassChatUi(glass);
+            await tester.pump();
+            final label = find.text('最新消息');
+            expect(label, findsOneWidget);
+            expect(
+              tester.widget<Text>(label).style!.color,
+              Theme.of(tester.element(label)).colorScheme.onSurface,
+            );
+            expect(
+              find.descendant(
+                of: divider,
+                matching: find.byType(BackdropFilter),
+              ),
+              findsNothing,
+            );
+          }
+        }
+        unawaited(ai.streams.last.close());
+        await _pumpUntil(
+          tester,
+          () => find
+              .descendant(
+                of: find.byKey(const ValueKey('chat-send-button')),
+                matching: find.byIcon(Icons.arrow_upward_rounded),
+              )
+              .evaluate()
+              .isNotEmpty,
+        );
+        await send('然后呢？', 2);
+        ai.streams.last.add('苏菲：我们再去喝杯茶。');
+        await _pumpUntil(tester, () => divider.evaluate().isNotEmpty);
+        expect(divider, findsOneWidget);
+        expect(
+          find.ancestor(
+            of: divider,
+            matching: find.byKey(ValueKey(controller.messages.last.id)),
+          ),
+          findsOneWidget,
+        );
+        expect(
+          find.ancestor(of: divider, matching: find.byKey(ValueKey(first))),
+          findsNothing,
+        );
+        controller.undoLastUserTurn();
+        await tester.pump();
+        expect(divider, findsNothing);
+        unawaited(ai.streams.last.close());
+        expect(tester.takeException(), isNull);
+      },
+    );
+  }
+
+  testWidgets('demo reply keeps the divider above the new dialogue', (
+    tester,
+  ) async {
+    await _mountChat(tester, root);
+    await tester.enterText(_ordinaryInput(), '你好');
+    await tester.tap(find.byKey(const ValueKey('chat-send-button')));
+    await tester.pump(const Duration(milliseconds: 500));
+    await tester.pump();
+    expect(
+      find.byKey(const ValueKey('chat-latest-message-divider')),
+      findsOneWidget,
+    );
+    expect(tester.takeException(), isNull);
   });
 
   testWidgets('bubbles pair original and translation and center narration', (
@@ -1052,6 +1171,8 @@ Future<AppController> _mountChat(
   Directory root, {
   Size size = const Size(430, 1000),
   ThemeData? theme,
+  bool bubbleStyle = true,
+  OpenAiCompatibleClient? aiClient,
 }) async {
   tester.view.physicalSize = size;
   tester.view.devicePixelRatio = 1;
@@ -1060,11 +1181,19 @@ Future<AppController> _mountChat(
   addTearDown(tester.view.resetViewInsets);
   SharedPreferences.setMockInitialValues({
     'active_character_id_v1': 'sophie',
-    'ai_enabled': false,
+    'ai_enabled': aiClient != null,
     'fish_tts_enabled': false,
   });
   final controller = (await tester.runAsync(AppController.load))!;
-  controller.setChatBubbleStyle(true);
+  controller.setChatBubbleStyle(bubbleStyle);
+  if (aiClient != null) {
+    controller.setLongTermMemoryEnabled(false);
+    controller.configureAi(
+      enabled: true,
+      baseUrl: 'https://llm.example.test/v1',
+      model: 'stream-test',
+    );
+  }
   controller.configureLanguages(
     interface: AppLanguage.chinese,
     narrator: AppLanguage.chinese,
@@ -1120,7 +1249,10 @@ Future<AppController> _mountChat(
           onShopPressed: () {},
           hideUi: false,
           imageGenerationStore: store,
-          secretStore: const _NoNetworkSecretStore(),
+          secretStore: aiClient == null
+              ? const _NoNetworkSecretStore()
+              : const _DividerSecretStore(),
+          aiClient: aiClient,
           imageThumbnailer: (_) async => null,
         ),
       ),
@@ -1172,4 +1304,48 @@ class _NoNetworkSecretStore extends SecretStore {
   @override
   Future<String> readLlmKey(LlmProvider provider, {int openAiSlot = 0}) async =>
       '';
+}
+
+class _DividerSecretStore extends SecretStore {
+  const _DividerSecretStore();
+
+  @override
+  Future<String> readLlmKey(LlmProvider provider, {int openAiSlot = 0}) async =>
+      'offline-test-key';
+}
+
+class _DividerAiClient extends OpenAiCompatibleClient {
+  final streams = <StreamController<String>>[];
+
+  @override
+  Stream<String> streamChat({
+    required String baseUrl,
+    required String apiKey,
+    required String model,
+    required String systemPrompt,
+    required List<ChatMessage> messages,
+    String? reasoningEffort,
+    bool? thinkingEnabled,
+    double? outputMultiplier,
+    bool agentEnabled = false,
+    String characterId = 'ryza',
+    LlmProvider provider = LlmProvider.openAiCompatible,
+  }) {
+    final stream = StreamController<String>();
+    streams.add(stream);
+    return stream.stream;
+  }
+
+  @override
+  Future<String> complete({
+    required String baseUrl,
+    required String apiKey,
+    required String model,
+    required List<Map<String, String>> messages,
+    LlmProvider provider = LlmProvider.openAiCompatible,
+    bool lightweight = false,
+    bool fastPlanning = false,
+    bool performancePlanning = false,
+    int? maxCompletionTokens,
+  }) async => '{"segments":[]}';
 }

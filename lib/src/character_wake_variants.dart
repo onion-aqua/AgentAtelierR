@@ -2,10 +2,17 @@
 /// This is deliberately independent of native Spine so missing and imported
 /// resources can be validated without opening a drawable.
 class CharacterWakeMotions {
-  const CharacterWakeMotions({this.touch, this.stretch});
+  const CharacterWakeMotions({
+    this.touch,
+    this.stretch,
+    this.yawnLeft,
+    this.yawnRight,
+  });
 
   final String? touch;
   final String? stretch;
+  final String? yawnLeft;
+  final String? yawnRight;
 
   static const stretchPoses = {
     'motion_A_001_idle',
@@ -50,12 +57,13 @@ class CharacterWakeMotions {
     final stretches = <String>[];
     // A B arm stretch cannot be layered over a persistent cross-legged FG
     // hand-rest pose. Other base poses retain their authored arm placement.
-    // The T-shirt exports include B12 clips but their sleeve attachments do
-    // not follow raised upper arms. Presence alone is not visual compatibility.
+    // The T-shirt and Christmas dress keep their sleeved arms visible when
+    // the legacy stretch clips add a second pair of bare arms.
     final raisedArmsSupported = !const {
       'standing_99',
       'relaxed_shirt_01',
       'crf_skn_002_0004_01',
+      'crf_skn_002_0009_01',
     }.contains(appearanceId);
     if (raisedArmsSupported &&
         sittingId == 'sitting_normal' &&
@@ -65,13 +73,33 @@ class CharacterWakeMotions {
         'motion_add_B_017_active',
         'motion_add_B_018_active',
       ]) {
-        final clip = [stem, '${stem}_ignore'].where(hasAnimation).firstOrNull;
+        final clip = [
+          stem,
+          '${stem}_ignore',
+          'work/old_motion/${stem}_ignore',
+        ].where(hasAnimation).firstOrNull;
         if (clip != null) stretches.add(clip);
+      }
+    }
+    String? yawnLeft;
+    String? yawnRight;
+    if (stretches.isEmpty &&
+        appearanceId != 'standing_99' &&
+        sittingId == 'sitting_normal' &&
+        stretchPoses.contains(pose)) {
+      final pair = variant.isOdd
+          ? ('motion_add_F_051_active', 'motion_add_G_030_active')
+          : ('motion_add_F_030_active', 'motion_add_G_051_active');
+      if (hasAnimation(pair.$1) && hasAnimation(pair.$2)) {
+        yawnLeft = pair.$1;
+        yawnRight = pair.$2;
       }
     }
     return CharacterWakeMotions(
       touch: touch,
       stretch: stretches.isEmpty ? null : stretches[variant % stretches.length],
+      yawnLeft: yawnLeft,
+      yawnRight: yawnRight,
     );
   }
 }

@@ -51,12 +51,14 @@ class CharacterWakePerformance {
     );
     touch = motions.touch;
     stretch = motions.stretch;
+    yawnLeft = motions.yawnLeft;
+    yawnRight = motions.yawnRight;
   }
 
   final AnimationState state;
   final SkeletonData data;
   late final String? closedEye, openEye, eyebrow, restingMouth, yawnMouth;
-  late final String? tear, tearOff, touch, stretch;
+  late final String? tear, tearOff, touch, stretch, yawnLeft, yawnRight;
   final _owned = <int, TrackEntry>{};
   final _slotAlphas = <Slot, double>{};
   double elapsed = 0;
@@ -118,11 +120,16 @@ class CharacterWakePerformance {
         state.setEmptyAnimation(1, .35);
         _owned.remove(1);
         _set(2, stretch, mix: .55);
+        _set(6, yawnLeft, mix: .55);
+        _set(7, yawnRight, mix: .55);
         _set(13, yawnMouth, mix: .5);
         _set(15, tear, mix: .3);
       } else {
         state.setEmptyAnimation(2, .8);
         _owned.remove(2);
+        for (final track in [6, 7]) {
+          if (_owned.remove(track) != null) state.setEmptyAnimation(track, .8);
+        }
         _set(11, openEye, mix: .55);
         _set(13, restingMouth, mix: .55);
       }
@@ -141,6 +148,17 @@ class CharacterWakePerformance {
       );
     }
     final mouth = _owned[13];
+    if (phase == 1) {
+      for (final track in [6, 7]) {
+        final entry = _owned[track];
+        if (entry != null) {
+          entry.setTrackTime(
+            entry.getAnimation().getDuration() *
+                ((elapsed - touchEnd) / (stretchEnd - touchEnd)).clamp(0, 1),
+          );
+        }
+      }
+    }
     if (phase == 1 && mouth != null && yawnMouth!.contains('scrub')) {
       final opening =
           _smooth((elapsed - touchEnd) / .65) *

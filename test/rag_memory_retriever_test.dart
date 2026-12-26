@@ -130,6 +130,41 @@ void main() {
     }
   }
 
+  test('BM25 keeps full lengths and query term frequencies', () {
+    const docs = [
+      RagMemoryDocument(id: 'short', text: '红茶 红茶'),
+      RagMemoryDocument(id: 'long', text: '红茶 红茶 海边旅行 码头 海鸥 车票'),
+      RagMemoryDocument(
+        id: 'keywords',
+        text: '蜂蜜 waffles',
+        metadata: {
+          'keywords': ['红茶', 'A-172'],
+        },
+      ),
+      RagMemoryDocument(id: 'semantic', text: '午后的饮料'),
+      RagMemoryDocument(id: 'unrelated', text: '花园里种着各式各样的植物'),
+    ];
+    final hits = RagMemoryRetriever.retrieve(
+      query: 'A-172 红茶 红茶 waffle',
+      documents: docs,
+      queryEmbedding: const [1, 0],
+      embeddings: const {
+        'semantic': [1, 0],
+      },
+    );
+    // Baseline scores from indexing every term in the corpus.
+    expect(hits.map((hit) => hit.document), [
+      docs[2],
+      docs[3],
+      docs[0],
+      docs[1],
+    ]);
+    expect(hits[0].score, closeTo(.6981744706264983, 1e-12));
+    expect(hits[1].score, closeTo(.42, 1e-12));
+    expect(hits[2].score, closeTo(.27507525731836224, 1e-12));
+    expect(hits[3].score, closeTo(.2232797357283215, 1e-12));
+  });
+
   test('a distant exact fact beats many newer unrelated important events', () {
     final docs = [
       const RagMemoryDocument(id: 'old', text: '备用钥匙藏在门口花盆下面。', sequence: 1),

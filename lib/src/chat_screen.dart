@@ -98,6 +98,7 @@ import 'chat_segments.dart';
 import 'chat_bubble.dart';
 import 'chat_bubble_menu.dart';
 import 'chat_glass_surface.dart';
+import 'chat_long_message.dart';
 import 'chat_message_edge_transition.dart';
 import 'frame_rate_controller.dart';
 import 'glass_ui.dart';
@@ -381,6 +382,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
   final _narrationBottomInputController = TextEditingController();
   final _scrollController = ScrollController();
   final _latestAssistantMessageKey = GlobalKey();
+  String? _latestReplyMessageId;
   final _random = Random();
   SpineWidgetController? _spineController;
   late Future<ProtectedCharacterAssetBundle> _appearanceBundleFuture;
@@ -477,6 +479,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     '{}',
   );
   ResourceExpressionSet? _activeResourceExpression;
+  String? _eyeEntrance;
   List<String> _activeResourceEffects = const [];
   bool _speechBlinkClosed = false;
   CharacterBlinkBeat _blinkBeat = const CharacterBlinkBeat(
@@ -505,6 +508,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
   CharacterExpression? _cachedPerformanceExpression;
   String? _cachedPerformanceIntensity;
   final List<String> _recentAmbientGroupIds = <String>[];
+  final _lastVariantsByGroup = <String, CharacterMotionGroup>{};
   int _motionLoadGeneration = 0;
   DateTime? _lastSemanticActionAt;
   DateTime? _lastConversationLegAt;
@@ -524,6 +528,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
   CharacterPerformanceProfile? _cachedRigProfile;
   final Map<String, Bone> _rigBones = {};
   int _speechPlaybackGeneration = 0;
+  SpeechPerformancePlayback? _dialoguePerformancePlayback;
   Completer<void>? _speechCancellation;
   final Set<String> _temporarySpeechPaths = <String>{};
   List<_CachedSpeechSegment> _lastSpeech = const [];
@@ -709,8 +714,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
   int? _activeAssistantSegmentIndex;
   Duration _activeSegmentDisplayDuration = Duration.zero;
   StreamIterator<String>? _replyIterator;
-  // Start at the same minimum as the drag handle, regardless of saved text.
-  // Sending a new message still restores automatic sizing below.
+  // Start compact unless the saved message needs the full-text control.
   double? _manualPanelFraction = 0.22;
   double? _lockedPanelFraction;
   late bool _observedBubbleStyle;
@@ -791,7 +795,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     _narrationInputController.addListener(_recordUserActivity);
     _narrationBottomInputController.addListener(_recordUserActivity);
     _observedBubbleStyle = widget.controller.chatBubbleStyle;
-    _manualPanelFraction = _observedBubbleStyle ? .65 : .22;
+    _manualPanelFraction = _initialPanelFraction();
     widget.controller.addListener(_handleControllerChange);
     unawaited(() async {
       try {
@@ -893,7 +897,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     if (_observedBubbleStyle != widget.controller.chatBubbleStyle) {
       setState(() {
         _observedBubbleStyle = widget.controller.chatBubbleStyle;
-        _manualPanelFraction = _observedBubbleStyle ? .65 : .22;
+        _manualPanelFraction = _initialPanelFraction();
         _lockedPanelFraction = null;
       });
     }
@@ -941,6 +945,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
         !characterChanged) {
       return;
     }
+    _cancelDialoguePerformance();
     _clearPerformanceQueue();
     _lipSyncEntry = null;
     _cancelFacePull();
@@ -992,6 +997,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
       _motionRecipes = const [];
       _recipeAnimationNames = const {};
       _recentAmbientGroupIds.clear();
+      _lastVariantsByGroup.clear();
       _appearanceBundleFuture = _usesProtectedSpine
           ? ProtectedCharacterAssets.bundleFor(next.assetName)
           : Future.value(ProtectedCharacterAssetBundle(const {}));
@@ -1005,11 +1011,13 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
   }
 
   void _resetConversationWorkForDataReplacement() {
+    _latestReplyMessageId = null;
     _mainVoiceVisible = false;
     _cancelFacePull();
     _contactFollowUp = null;
     _recentDialogueActions.clear();
     _recentAmbientGroupIds.clear();
+    _lastVariantsByGroup.clear();
     _lastSemanticActionAt = null;
     _lastConversationLegAt = null;
     _previousSpeechEmotion = 'relaxed';
@@ -1292,7 +1300,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
         group.label.contains('使わない') ||
         group.animation1.contains('_ignore') ||
         (group.animation2?.contains('_ignore') ?? false);
-    if (authoredDisabled) return false;
+    if (authoredDisabled || group.variantWeight <= 0) return false;
     final hasVisibleTrack =
         (group.animation1.isNotEmpty && group.alpha1 > 0) ||
         (group.animation2 != null &&
@@ -1389,7 +1397,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     final motionGroups = <String, String>{};
     for (final group in _motionGroups) {
       if (_isPromptPlayableMotionGroup(group)) {
-        motionGroups[group.id] = _motionPromptDescription(group);
+        motionGroups.putIfAbsent(group.id, () => _motionPromptDescription(group));
       }
     }
     for (final recipe in _motionRecipes.where(_canPlayRecipe)) {
@@ -1586,6 +1594,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
       }
     }
     if (appliedTracks.isEmpty) return false;
+    _lastVariantsByGroup[group.id] = group;
     final motionDuration = remainingDuration ?? longestDuration;
     _motionLayers.claim(
       generation,
@@ -1914,6 +1923,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     CharacterExpression expression, {
     String? intensity,
     bool clearQueuedActions = true,
+    bool renewExpression = false,
   }) {
     if (intensity != null && intensity != _expressionIntensity) {
       _expressionIntensity = intensity;
@@ -1943,10 +1953,14 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
       _appearance.baseAppearanceId ?? _appearance.id,
       expression,
     );
-    _selectResourceExpression();
-    _applyFacialDetails();
+    final selected = _selectResourceExpression(renew: renewExpression);
+    _applyFacialDetails(startEyeSequence: selected);
     if (_isCharacterSpeaking) {
       final lipSync =
+          _resolveResourceClip(
+            _activeResourceExpression?.lipSyncScrubClip,
+            scrub: true,
+          ) ??
           _resolveResourceClip(
             _resourceEmotion?.lipSyncScrubClip,
             scrub: true,
@@ -1984,14 +1998,14 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
       _appearance.isStanding
           ? 'facial_add_blush_off'
           : 'facial_add_blush_000_off',
-      _resourceFacialEffect('blush') ?? preset.blush,
+      _resourceFacialEffect('blush', preset.blush),
     );
     _setFacialEffect(
       15,
       _appearance.isStanding
           ? 'facial_add_tear_off'
           : 'facial_add_tear_000_off',
-      _resourceFacialEffect('tear') ?? preset.tear,
+      _resourceFacialEffect('tear', preset.tear),
     );
     if (!_appearance.isStanding) {
       _spineController!.animationState.clearTrack(16);
@@ -2002,14 +2016,17 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
   String? _resolveResourceClip(String? stem, {bool scrub = false}) {
     if (stem == null || stem.isEmpty || _spineController == null) return null;
     for (final name in [stem, '${stem}_${scrub ? 'scrub' : 'idle'}']) {
-      if (_spineController!.skeletonData.findAnimation(name) != null) {
+      if (_recipeAnimationNames.isEmpty
+          ? _spineController!.skeletonData.findAnimation(name) != null
+          : _recipeAnimationNames.contains(name)) {
         return name;
       }
     }
     return null;
   }
 
-  String? _resourceFacialEffect(String family) {
+  String? _resourceFacialEffect(String family, String? fallback) {
+    if (_resourceEmotion?.hasEffectSets != true) return fallback;
     for (final name in _activeResourceEffects) {
       final clip = _resourceBehavior.effectAnimations[name];
       if (clip != null &&
@@ -2021,29 +2038,21 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     return null;
   }
 
-  void _selectResourceExpression({bool renew = false}) {
-    if (!renew && _activeResourceExpression != null) return;
-    final effects = _resourceEmotion?.effectSets ?? const <List<String>>[];
-    _activeResourceEffects = effects.isEmpty
-        ? const []
-        : effects[_random.nextInt(effects.length)];
-    final candidates = _resourceEmotion?.expressionSets
-        .where(
-          (set) =>
-              _resolveResourceClip(set.eyeOpen) != null &&
-              _resolveResourceClip(set.eyeClosed) != null &&
-              _resolveResourceClip(set.eyebrow) != null &&
-              _resolveResourceClip(set.mouth) != null,
-        )
-        .toList();
-    if (candidates == null || candidates.isEmpty) return;
-    // Select a complete authored combination. Do not force a different face
-    // every sentence; repeating the current combination is valid.
-    _activeResourceExpression = chooseResourceWeighted(
-      candidates,
-      (set) => set.weight,
+  bool _selectResourceExpression({bool renew = false}) {
+    final previous = _activeResourceExpression;
+    if (!renew && previous != null) return false;
+    _activeResourceEffects =
+        _resourceEmotion?.chooseEffects(_random) ?? const [];
+    _activeResourceExpression = _resourceEmotion?.chooseExpression(
       _random,
+      isPlayable: _isPlayableExpression,
+      previous: previous,
     );
+    if (previous == null || !identical(previous, _activeResourceExpression)) {
+      _eyeEntrance = null;
+      return _activeResourceExpression != null;
+    }
+    return false;
   }
 
   bool _isPlayableExpression(ResourceExpressionSet set) =>
@@ -2053,6 +2062,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
       _resolveResourceClip(set.mouth) != null;
 
   String get _openEye =>
+      _resolveResourceClip(_activeResourceExpression?.eyeOpenAfterRepeat) ??
       _resolveResourceClip(_activeResourceExpression?.eyeOpen) ??
       _activeFacialDetail?.eye ??
       characterExpressionPreset(
@@ -2060,16 +2070,39 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
         _currentExpression,
       ).eye;
 
-  void _applyFacialDetails() {
+  bool get _playingEyeEntrance =>
+      _eyeEntrance != null &&
+      _spineController?.animationState
+              .getCurrent(11)
+              ?.getAnimation()
+              .getName() ==
+          _eyeEntrance;
+
+  void _applyFacialDetails({bool startEyeSequence = false}) {
     final preset = characterExpressionPreset(
       _appearance.baseAppearanceId ?? _appearance.id,
       _currentExpression,
     );
-    _setFacialAnimation(
-      11,
-      _openEye,
-      mixDuration: _resourceEmotion?.mixDurationEye ?? 0.24,
-    );
+    final mix = _resourceEmotion?.mixDurationEye ?? 0.24;
+    final face = _activeResourceExpression;
+    if (startEyeSequence && face?.eyeOpenAfterRepeat != null) {
+      final rest = _resolveResourceClip(face!.eyeOpenAfterRepeat);
+      final active = '${face.eyeOpen}_active';
+      final entrance = _spineController!.skeletonData.findAnimation(active);
+      if (rest != null && entrance != null && entrance.getDuration() > 0) {
+        playCharacterEyeSequence(
+          _spineController!.animationState,
+          entrance: entrance,
+          rest: rest,
+          repeats: face.eyeOpenRepeatCount,
+          mixDuration: mix,
+        );
+        _eyeEntrance = active;
+      }
+    }
+    if (!_playingEyeEntrance) {
+      _setFacialAnimation(11, _openEye, mixDuration: mix);
+    }
     _setFacialAnimation(
       12,
       _resolveResourceClip(_activeResourceExpression?.eyebrow) ??
@@ -2132,7 +2165,6 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
 
   void _stopSpeakingAnimation() {
     _microMotionTimer?.cancel();
-    _facialDetailTimer?.cancel();
     _blinkTimer?.cancel();
     _blinkRestoreTimer?.cancel();
     _speechBlinkClosed = false;
@@ -2625,7 +2657,10 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state != AppLifecycleState.resumed) _cancelFacePull();
+    if (state != AppLifecycleState.resumed) {
+      _cancelFacePull();
+      _dialoguePerformancePlayback?.cancelPending();
+    }
   }
 
   void _endGaze() {
@@ -2666,31 +2701,28 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
   }
 
   void _scheduleFacialDetailChange() {
-    _facialDetailTimer?.cancel();
     if (_awaitingWake ||
         widget.controller.continuousAsmr ||
         widget.pauseCharacterAnimation) {
+      _facialDetailTimer?.cancel();
       return;
     }
-    if (!mounted || !_spineReady) return;
-    final profile = _resourceEmotion;
+    if (!mounted || !_spineReady || _facialDetailTimer?.isActive == true) {
+      return;
+    }
+    final timing = _resourceBehavior.expressionInterval;
     _facialDetailTimer = Timer(
-      _isCharacterSpeaking
+      timing != null
+          ? _randomDuration(timing.minimum, timing.maximum)
+          : _isCharacterSpeaking
           ? _randomDuration(6, 10)
-          : _randomDuration(
-              max(6, profile?.poseRerollIntervalMin ?? 8),
-              max(10, profile?.poseRerollIntervalMax ?? 14),
-            ),
+          : _randomDuration(8, 14),
       _rotateFacialDetail,
     );
   }
 
   void _rotateFacialDetail() {
     if (_awaitingWake) return;
-    if (_motionBusy) {
-      _scheduleFacialDetailChange();
-      return;
-    }
     if (!mounted ||
         _tapReactionActive ||
         !_spineReady ||
@@ -2707,22 +2739,11 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
       return;
     }
     if (_resourceEmotion?.expressionSets.isNotEmpty ?? false) {
-      _selectResourceExpression(renew: true);
-      // Preserve the authored eye/brow/mouth tuple at rest. During speech,
-      // the audio-driven mouth keeps ownership of its animation track.
-      _applyFacialDetails();
-      if (!_isCharacterSpeaking) {
-        final mouth = _resolveResourceClip(_activeResourceExpression?.mouth);
-        final preset = characterExpressionPreset(
-          _appearance.baseAppearanceId ?? _appearance.id,
-          _currentExpression,
-        );
-        _setFacialAnimation(
-          13,
-          stableIdleMouthOr(mouth, preset.mouth),
-          mixDuration: _resourceEmotion?.mixDurationEye ?? 0.16,
-        );
-      }
+      _applyExpression(
+        _currentExpression,
+        clearQueuedActions: false,
+        renewExpression: true,
+      );
       _scheduleFacialDetailChange();
       return;
     }
@@ -2772,7 +2793,10 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     }
     // Tap animations own the eyes; semantic gestures and held gaze should not
     // be interrupted by a long eyes-closed idle beat.
-    if (_tapReactionActive || _motionBusy || _gazeHeld || _speechBlinkClosed) {
+    if (_tapReactionActive ||
+        _playingEyeEntrance ||
+        _speechBlinkClosed ||
+        ((_motionBusy || _gazeHeld) && _blinkBeat.closedFor > .2)) {
       _scheduleCharacterBlink();
       return;
     }
@@ -2815,8 +2839,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
       return;
     }
     if (!_spineReady || !_appearance.animated) return;
-    // Speech retains resource-authored torso beats. Explicit gestures keep
-    // priority; the speaking candidate filter below never selects random arms.
+    // Speech uses the existing beat cadence for body and hand motion.
     final interval = ConversationMotionPolicy.intervalSeconds(
       speaking: _isCharacterSpeaking,
       idleMinimum: _resourceEmotion?.poseRerollIntervalMin ?? 5,
@@ -2862,13 +2885,20 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
             .where((pose) => pose.id == _currentIdleAnimation)
             .expand((pose) => pose.poseTypeIds)
             .toList();
-    final torso = idleTorsoWeights(band, poseTypes);
     final poseType = _resourceBehavior.choosePoseType(
       poseTypes,
       _activePoseType,
       _random,
     );
     _activePoseType = poseType;
+    final activePose = poseType ?? _currentIdleAnimation;
+    final torso = idleTorsoWeights(band, [?activePose]);
+    final arms = conversationArmWeights(
+      _performanceDirector.profile.emotionProfiles,
+      _currentExpression.name,
+      _expressionIntensity,
+      activePose,
+    );
     final now = DateTime.now();
     final allowSpeakingLeg = ConversationMotionPolicy.shouldPlayLeg(
       speaking: _isCharacterSpeaking,
@@ -2881,14 +2911,21 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
           ? null
           : now.difference(_lastConversationLegAt!),
     );
+    // Arm and torso weights use different scales (standing arms can reach
+    // thousands). Give quiet hands a share of beats, then weight within it.
+    final allowSpeakingHands = _isCharacterSpeaking && _random.nextDouble() < .4;
     final idleWeights = <String, double>{
+      if (arms != null)
+        for (final group in _motionGroups.where(
+          (g) => g.occupancy.contains('F') || g.occupancy.contains('G') ||
+              g.occupancy == 'B',
+        ))
+          group.id: arms[group.id] ?? 0,
       if (torso != null)
         for (final group in _motionGroups.where(
           (g) => g.occupancy.contains('E') || g.occupancy.contains('H'),
         ))
-          group.id: torso[group.id] is num
-              ? (torso[group.id] as num).toDouble()
-              : 0,
+          group.id: torso[group.id] ?? 0,
       if (allowSpeakingLeg)
         for (final group in _motionGroups.where(
           (g) => g.occupancy == 'C' && g.id == 'grp_c_01',
@@ -2900,23 +2937,33 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     final candidates = _motionGroups
         .where(
           (group) =>
-              _isPromptPlayableMotionGroup(group) &&
               (!_isCharacterSpeaking ||
                   isSpeakingTorsoMotion(group.occupancy, torso?[group.id]) ||
+                  (allowSpeakingHands &&
+                      isConversationHandRest(group.id, group.occupancy, _sittingId)) ||
                   (allowSpeakingLeg &&
                       group.occupancy == 'C' &&
                       group.id == 'grp_c_01')) &&
               (idleWeights[group.id] ??
                       group.weightFor(_currentExpression, poseType: poseType)) >
-                  0,
+                  0 &&
+              _isPromptPlayableMotionGroup(group),
         )
         .toList(growable: false);
     if (candidates.isEmpty) return;
     final legs = candidates
         .where((g) => g.occupancy == 'C')
         .toList(growable: false);
+    final hands = candidates
+        .where((g) => allowSpeakingHands && g.occupancy == 'FG')
+        .toList(growable: false);
+    final pool = allowSpeakingLeg && legs.isNotEmpty
+        ? legs
+        : hands.isNotEmpty
+        ? hands
+        : candidates;
     final group = selectCharacterAmbientMotionGroup(
-      groups: allowSpeakingLeg && legs.isNotEmpty ? legs : candidates,
+      groups: pool,
       expression: _currentExpression,
       pose: _currentIdleAnimation,
       recentGroupIds: _recentAmbientGroupIds.toSet(),
@@ -2929,12 +2976,11 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
       poseType: poseType,
       groupWeights: idleWeights,
     );
-    if (group == null) return;
-    _recentAmbientGroupIds
-      ..remove(group.id)
-      ..add(group.id);
-    if (_recentAmbientGroupIds.length > 5) {
-      _recentAmbientGroupIds.removeAt(0);
+    // The resource's keyless rest keeps the base pose and procedural
+    // breathing running without claiming a torso track.
+    if (group == null ||
+        (group.id == 'grp_eh_00' && group.animation1 == 'motion_add_E_000_active')) {
+      return;
     }
     final played = _playMotionGroup(
       group,
@@ -2945,15 +2991,23 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
         groupId: group.id,
       ),
     );
-    if (played && _isCharacterSpeaking && group.occupancy == 'C') {
+    if (!played) return;
+    _recentAmbientGroupIds
+      ..remove(group.id)
+      ..add(group.id);
+    if (_recentAmbientGroupIds.length > 5) _recentAmbientGroupIds.removeAt(0);
+    if (_isCharacterSpeaking && group.occupancy == 'C') {
       _lastConversationLegAt = now;
     }
   }
 
-  void _applySpeechSegmentPerformance(RyzaPerformanceSegment segment) {
+  void _applySpeechSegmentPerformance(
+    RyzaPerformanceSegment segment, {
+    required bool showFace,
+  }) {
     if (!_usesProtectedSpine) return;
     if (segment.posture case final posture?) _selectPosture(posture);
-    if (segment.expression case final expression?) {
+    if (segment.expression case final expression? when showFace) {
       _applyExpression(
         expression,
         intensity: segment.expressionIntensity,
@@ -3140,11 +3194,13 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
       if (_recentAmbientGroupIds.length > 5) _recentAmbientGroupIds.removeAt(0);
       return;
     }
-    final group = _motionGroups.cast<CharacterMotionGroup?>().firstWhere(
-      (candidate) =>
-          candidate?.id == motionGroupId &&
-          _isPromptPlayableMotionGroup(candidate!),
-      orElse: () => null,
+    final group = chooseCharacterMotionVariant(
+      _motionGroups.where(
+        (candidate) =>
+            candidate.id == motionGroupId && _isPromptPlayableMotionGroup(candidate),
+      ),
+      _lastVariantsByGroup[motionGroupId],
+      _random,
     );
     if (_motionBusy &&
         (group == null || !_motionLayers.canOverlap(group.occupiedTracks))) {
@@ -3287,6 +3343,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
   @override
   void dispose() {
     _cancelWakePerformance(nativeAlive: false);
+    _cancelDialoguePerformance();
     widget.controller.removeDataResetListener(_calls.prepareForDataReset);
     _calls.removeListener(_handleCallChanged);
     _calls.dispose();
@@ -3407,7 +3464,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
       _wakePerformance = CharacterWakePerformance(
         state: spine.animationState,
         data: spine.skeletonData,
-        appearanceId: _appearance.baseAppearanceId ?? _appearance.id,
+        appearanceId: _appearance.wakeAppearanceId,
         pose: _currentIdleAnimation,
         sittingId: _sittingId,
         touchAnimation: touchAnimation,
@@ -3789,6 +3846,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     }
     setState(() {
       if (!isAutomatic) _pendingAttachments.clear();
+      _latestReplyMessageId = null;
       _isReplying = true;
       _isContinuing = isAutomatic;
       _manualPanelFraction = null;
@@ -3805,6 +3863,9 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
       if (!mounted || generation != _replyGeneration) return;
       final reply = widget.controller.demoReply(text);
       widget.controller.addAssistantMessage(reply);
+      setState(
+        () => _latestReplyMessageId = widget.controller.messages.last.id,
+      );
       // Preserve the local fact ledger after a complete demo response.
       if (!isAutomatic) {
         widget.controller.recordDeterministicMemoryForLastTurn();
@@ -3875,6 +3936,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     await widget.controller.prepareRagMemory(text);
     if (!mounted || generation != _replyGeneration) return;
     widget.controller.beginAssistantStream();
+    setState(() => _latestReplyMessageId = widget.controller.messages.last.id);
     StreamIterator<String>? iterator;
     LlmDialogueSignalTurn? signalTurn;
     try {
@@ -4171,11 +4233,12 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
             return performanceText;
           }
           final current = _buildPerformancePromptContext();
-          if (current.appearanceId == capabilities.appearanceId &&
-              current.revision == capabilities.revision) {
-            performanceText = planned;
-            RuntimeLog.instance.info('AI', '独立表演规划完成：$planned');
-          }
+          performanceText = PerformancePlanner.forCurrentCapabilities(
+            planned,
+            original: capabilities,
+            current: current,
+          );
+          RuntimeLog.instance.info('AI', '独立表演规划完成：$performanceText');
         } on Object catch (error) {
           RuntimeLog.instance.warning('AI', '表演规划跳过，继续原文播放：$error');
         }
@@ -4772,6 +4835,21 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
         targetIsCurrent() &&
         _mayPlayVoice;
     if (!targetIsCurrent()) return;
+    _cancelDialoguePerformance();
+    late final SpeechPerformancePlayback playback;
+    playback = SpeechPerformancePlayback(
+      present: _applySpeechSegmentPerformance,
+      holdFor: _readingDurationFor,
+      isCurrent: () =>
+          performanceIsCurrent() &&
+          identical(_dialoguePerformancePlayback, playback) &&
+          _usesProtectedSpine &&
+          widget.pageActive &&
+          !widget.pauseCharacterAnimation &&
+          WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed,
+    );
+    _dialoguePerformancePlayback = playback;
+
     Future<String> fallbackPerformance() async {
       if (plannedPerformance == null) return text;
       try {
@@ -4793,15 +4871,15 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
         fallback,
         fallbackMood: widget.controller.characterMood,
       );
+      _stopSpeakingAnimation();
       if (cues == null) {
         RuntimeLog.instance.warning('ActionPlanner', '无语音演出正文不匹配，跳过动作');
-        _stopSpeakingAnimation();
         return;
       }
-      for (final cue in cues) {
-        _applySpeechSegmentPerformance(cue);
-      }
-      _stopSpeakingAnimation();
+      playback.playSilently([
+        for (final (ordinal, performance) in cues.indexed)
+          (ordinal: ordinal, performance: performance),
+      ]);
     }
 
     // Historical replies can have identical text. A deliberate regeneration
@@ -4953,6 +5031,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
         : null;
     String? plannedText;
     var playbackFinished = false;
+    int? speakingOrdinal;
     OrderedSpeechPreparation<_PreparedSpeech?>? preparations;
     int primaryOrdinalAt(int index) => primaryOrdinals[segments[index]] ?? -1;
     void applyDispatched(List<SpeechPerformanceDispatchCue> cues) {
@@ -4965,7 +5044,11 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
           'performance-dispatch',
           '台词演出分发：主角段落${cue.ordinal}；动作=${cue.performance.motionGroupIds.join(',')}；语音已结束=$playbackFinished',
         );
-        _applySpeechSegmentPerformance(cue.performance);
+      }
+      if (playbackFinished) {
+        playback.playSilently(cues);
+      } else {
+        playback.followSpeech(cues, speakingOrdinal);
       }
     }
 
@@ -5115,8 +5198,9 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
             _readingDurationFor(segment.speechText),
           );
         }
-        if (segment.isPrimary) {
-          applyDispatched(dispatch.startPrimary(primaryOrdinalAt(index)));
+        speakingOrdinal = primaryOrdinals[segment];
+        if (speakingOrdinal != null) {
+          applyDispatched(dispatch.startPrimary(speakingOrdinal));
         }
         await _audioPlayer.stop();
         await _audioPlayer.setVolume(widget.controller.voiceVolume);
@@ -5139,6 +5223,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
           cancellation.future,
           isCurrent: performanceIsCurrent,
         );
+        speakingOrdinal = null;
         if (!performanceIsCurrent() ||
             generation != _speechPlaybackGeneration) {
           await _deleteSpeechSegments(completedSegments);
@@ -5288,12 +5373,11 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
         fallbackEmotion: fallbackEmotion,
       );
       if (aligned != null) {
-        final pending = dispatch.setPlan(aligned);
-        for (final cue in [...pending, ...dispatch.finishPlayback()]) {
-          _applySpeechSegmentPerformance(cue.performance);
-        }
+        playback.playSilently([
+          ...dispatch.finishPlayback(),
+          ...dispatch.setPlan(aligned),
+        ]);
       }
-      _stopSpeakingAnimation();
       if (!mounted) return;
       final failedProvider = assistantSpeechTtsProvider(
         segments.first,
@@ -6007,6 +6091,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
   }) async {
     if (!_mayPlayVoice) return;
     if (source.isEmpty || _isReplying) return;
+    _cancelDialoguePerformance();
     final segments = List<_CachedSpeechSegment>.of(source);
     final generation = ++_speechPlaybackGeneration;
     final previousCancellation = _speechCancellation;
@@ -6118,7 +6203,13 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     }
   }
 
+  void _cancelDialoguePerformance() {
+    _dialoguePerformancePlayback?.cancelPending();
+    _dialoguePerformancePlayback = null;
+  }
+
   void _cancelSpeechPlayback() {
+    _cancelDialoguePerformance();
     _clearPerformanceQueue();
     _speechPlaybackGeneration += 1;
     final cancellation = _speechCancellation;
@@ -6164,7 +6255,10 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
       _syncCharacterAnimationPause();
     }
     if (oldWidget.pageActive != widget.pageActive) {
-      if (!widget.pageActive) _cancelFacePull();
+      if (!widget.pageActive) {
+        _cancelFacePull();
+        _dialoguePerformancePlayback?.cancelPending();
+      }
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted) _syncBackgroundVoicePolicy();
       });
@@ -7626,15 +7720,16 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     final viewportChanged =
         _lastChatViewport != null && _lastChatViewport != viewport;
     _lastChatViewport = viewport;
-    final automaticFraction = widget.controller.chatBubbleStyle
-        ? .65
-        : _automaticPanelFraction(
-            constraints.maxWidth,
-            constraints.maxHeight,
-            isWide,
-          );
     final panelFraction =
-        _lockedPanelFraction ?? _manualPanelFraction ?? automaticFraction;
+        _lockedPanelFraction ??
+        _manualPanelFraction ??
+        (widget.controller.chatBubbleStyle
+            ? .65
+            : _automaticPanelFraction(
+                constraints.maxWidth,
+                constraints.maxHeight,
+                isWide,
+              ));
     final showVoicePanel =
         _mainVoiceVisible ||
         _calls.active ||
@@ -7799,6 +7894,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
                   widget.controller.translationOnly &&
                   widget.controller.translationLanguage.name != 'none',
               messages: widget.controller.messages,
+              latestReplyMessageId: _latestReplyMessageId,
               isReplying: _isReplying,
               onWakeCharacter: _awaitingWake ? _wakeCharacter : null,
               waking: _waking,
@@ -7928,14 +8024,23 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     );
   }
 
+  double? _initialPanelFraction() {
+    if (_observedBubbleStyle) return .65;
+    final last = widget.controller.messages.lastOrNull;
+    // In the compact startup panel the playback controls cover the button.
+    return last != null && !identical(last, chatMessageForDisplay(last))
+        ? null
+        : .22;
+  }
+
   double _automaticPanelFraction(
     double viewportWidth,
     double viewportHeight,
     bool isWide,
   ) {
-    final latest = widget.controller.messages.isEmpty
-        ? null
-        : widget.controller.messages.last;
+    final original = widget.controller.messages.lastOrNull;
+    final latest = original == null ? null : chatMessageForDisplay(original);
+    if (!identical(original, latest)) return .55;
     final text = latest == null
         ? ''
         : (latest.isUser ? latest.text : _glassMessageText(latest));
@@ -9386,6 +9491,7 @@ class _LiquidGlassConversation extends StatelessWidget {
     required this.liquidGlass,
     required this.translationOnly,
     required this.messages,
+    required this.latestReplyMessageId,
     required this.isReplying,
     required this.scrollController,
     required this.inputController,
@@ -9451,6 +9557,7 @@ class _LiquidGlassConversation extends StatelessWidget {
   final bool liquidGlass;
   final bool translationOnly;
   final List<ChatMessage> messages;
+  final String? latestReplyMessageId;
   final bool isReplying;
   final ScrollController scrollController;
   final TextEditingController inputController;
@@ -9599,6 +9706,7 @@ class _LiquidGlassConversation extends StatelessWidget {
                                 onPlaySpeech: onPlaySpeech,
                                 language: language,
                                 messages: messages,
+                                latestReplyMessageId: latestReplyMessageId,
                                 controller: scrollController,
                                 activeAssistantSegmentIndex:
                                     activeAssistantSegmentIndex,
@@ -9985,6 +10093,7 @@ class _GlassMessageList extends StatelessWidget {
     required this.onPlaySpeech,
     required this.language,
     required this.messages,
+    required this.latestReplyMessageId,
     required this.controller,
     required this.activeAssistantSegmentIndex,
     required this.activeSegmentDisplayDuration,
@@ -9999,6 +10108,7 @@ class _GlassMessageList extends StatelessWidget {
   final CharacterRuntimeProfile characterProfile;
   final void Function(ChatMessage, String, ChatSpeaker) onPlaySpeech;
   final List<ChatMessage> messages;
+  final String? latestReplyMessageId;
   final ScrollController controller;
   final int? activeAssistantSegmentIndex;
   final Duration activeSegmentDisplayDuration;
@@ -10025,14 +10135,17 @@ class _GlassMessageList extends StatelessWidget {
       itemBuilder: (context, index) {
         final messageIndex = visibleMessages.length - 1 - index;
         final message = visibleMessages[messageIndex];
+        final display = chatMessageForDisplay(message);
         Widget buildMessage() {
           if (bubbleStyle) {
             return _BubbleMessageContent(
               liquidGlass: liquidGlass,
-              key: index == 0 && !message.isUser
-                  ? latestAssistantMessageKey
-                  : null,
-              message: message,
+              message: display,
+              // Legacy collection keys include the entire JSON-encoded text.
+              // Use a short local key for the bubble and its descendants.
+              messageKey: message.id.isEmpty
+                  ? 'legacy-$messageIndex'
+                  : message.id,
               language: language,
               characterProfile: characterProfile,
               translationOnly: translationOnly,
@@ -10065,14 +10178,13 @@ class _GlassMessageList extends StatelessWidget {
           }
           if (!message.isUser) {
             return Padding(
-              key: index == 0 ? latestAssistantMessageKey : null,
               padding: const EdgeInsets.symmetric(vertical: 10),
               child: _SeparatedAssistantMessage(
                 characterProfile: characterProfile,
                 onSpeechText: selecting
                     ? null
                     : (text, speaker) => onPlaySpeech(message, text, speaker),
-                response: message.displayText,
+                response: display.displayText,
                 translationOnly: translationOnly,
                 language: language,
                 attachments: message.attachments,
@@ -10084,7 +10196,7 @@ class _GlassMessageList extends StatelessWidget {
               ),
             );
           }
-          final userParts = parseUserComposerParts(message.text);
+          final userParts = parseUserComposerParts(display.text);
           final avatar = Container(
             width: 28,
             height: 28,
@@ -10172,8 +10284,7 @@ class _GlassMessageList extends StatelessWidget {
         }
 
         final content = buildMessage();
-        return SwipeCollectionSelection(
-          key: ValueKey(message.collectionKey),
+        final selectable = SwipeCollectionSelection(
           selected:
               selecting &&
               (selection[message.collectionKey]?.contains('text') ?? false),
@@ -10192,15 +10303,98 @@ class _GlassMessageList extends StatelessWidget {
                 },
           child: content,
         );
+        return KeyedSubtree(
+          key: message.id.isEmpty ? ObjectKey(message) : ValueKey(message.id),
+          child: Column(
+            key: index == 0 && !message.isUser
+                ? latestAssistantMessageKey
+                : null,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              if (!message.isUser &&
+                  !message.isFailure &&
+                  message.id == latestReplyMessageId)
+                _LatestMessageDivider(language: language),
+              selectable,
+              if (!identical(display, message))
+                Align(
+                  alignment: message.isUser
+                      ? Alignment.centerRight
+                      : Alignment.centerLeft,
+                  child: FilledButton.tonalIcon(
+                    icon: const Icon(Icons.article_outlined, size: 18),
+                    label: Text(
+                      language.text('查看全文', 'View full message', '全文を表示'),
+                    ),
+                    onPressed: () => showFullChatMessage(
+                      context,
+                      language: language,
+                      text: message.isUser
+                          ? message.text
+                          : filterAssistantControlMarkup(message.displayText),
+                    ),
+                  ),
+                ),
+            ],
+          ),
+        );
       },
+    );
+  }
+}
+
+class _LatestMessageDivider extends StatelessWidget {
+  const _LatestMessageDivider({required this.language});
+
+  final AppLanguage language;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
+    final line = Expanded(
+      child: Container(height: 1, color: colors.primary.withValues(alpha: .45)),
+    );
+    return Padding(
+      key: const ValueKey('chat-latest-message-divider'),
+      padding: const EdgeInsets.symmetric(vertical: 10),
+      child: Row(
+        children: [
+          line,
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 10),
+            child: DecoratedBox(
+              decoration: BoxDecoration(
+                color: colors.surface.withValues(alpha: .88),
+                borderRadius: BorderRadius.circular(12),
+              ),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 10,
+                  vertical: 3,
+                ),
+                child: Text(
+                  language.text('最新消息', 'Latest messages', '最新のメッセージ'),
+                  style: TextStyle(
+                    color: colors.onSurface,
+                    fontSize: 11,
+                    fontWeight: FontWeight.w600,
+                    height: 1.3,
+                  ),
+                ),
+              ),
+            ),
+          ),
+          line,
+        ],
+      ),
     );
   }
 }
 
 class _BubbleMessageContent extends StatelessWidget {
   const _BubbleMessageContent({
-    super.key,
     required this.message,
+    required this.messageKey,
     required this.liquidGlass,
     required this.language,
     required this.characterProfile,
@@ -10212,6 +10406,7 @@ class _BubbleMessageContent extends StatelessWidget {
   });
 
   final ChatMessage message;
+  final String messageKey;
   final bool liquidGlass;
   final AppLanguage language;
   final CharacterRuntimeProfile characterProfile;
@@ -10279,7 +10474,7 @@ class _BubbleMessageContent extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final children = <Widget>[];
-    final key = message.collectionKey;
+    final key = messageKey;
     final textStyle = TextStyle(
       color: Theme.of(context).extension<DialogueAppearance>()?.textColor,
     );

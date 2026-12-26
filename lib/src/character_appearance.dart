@@ -5,6 +5,8 @@ import 'package:flutter/services.dart';
 
 import 'character_expression.dart';
 import 'character_idle_behavior.dart';
+import 'character_gesture_schema.dart';
+import 'character_resource_behavior.dart' show chooseResourceWeighted;
 import 'protected_character_assets.dart';
 import 'local_skin_store.dart';
 
@@ -31,6 +33,9 @@ class CharacterAppearance {
   final bool hasPreview;
   final String? baseAppearanceId;
   bool get isStanding => (baseAppearanceId ?? id) == 'standing_99';
+  // Built-in outfits can share a seated pose but have different sleeve rigs.
+  String get wakeAppearanceId =>
+      id.startsWith('local_') ? baseAppearanceId ?? id : id;
 
   String get previewAsset => 'assets/images/skins/$assetName.png';
   String get assetRoot => 'assets/character/ryza/$assetName';
@@ -51,23 +56,8 @@ final characterAppearances = <CharacterAppearance>[
       'motion_A_001_idle',
       'motion_A_002_idle',
       'motion_A_003_idle',
-      'motion_A_004_idle',
       'motion_A_005_idle',
-      'motion_A_006_idle',
       'motion_A_007_idle',
-      'motion_A_008_idle',
-      'motion_A_022_idle',
-      'motion_A_024_idle',
-      'motion_A_025_idle',
-      'motion_A_026_idle',
-      'motion_A_027_idle',
-      'motion_A_028_idle',
-      'motion_A_029_idle',
-      'motion_A_030_idle',
-      'motion_A_031_idle',
-      'motion_A_032_idle',
-      'motion_A_033_idle',
-      'motion_A_034_idle',
     ],
   ),
   CharacterAppearance(
@@ -98,6 +88,8 @@ final characterAppearances = <CharacterAppearance>[
       'motion_A_001_idle',
       'motion_A_002_idle',
       'motion_A_003_idle',
+      'motion_A_005_idle',
+      'motion_A_007_idle',
     ],
   ),
   CharacterAppearance(
@@ -111,6 +103,8 @@ final characterAppearances = <CharacterAppearance>[
       'motion_A_001_idle',
       'motion_A_002_idle',
       'motion_A_003_idle',
+      'motion_A_005_idle',
+      'motion_A_007_idle',
     ],
   ),
   CharacterAppearance(
@@ -124,6 +118,8 @@ final characterAppearances = <CharacterAppearance>[
       'motion_A_001_idle',
       'motion_A_002_idle',
       'motion_A_003_idle',
+      'motion_A_005_idle',
+      'motion_A_007_idle',
     ],
   ),
   CharacterAppearance(
@@ -137,6 +133,8 @@ final characterAppearances = <CharacterAppearance>[
       'motion_A_001_idle',
       'motion_A_002_idle',
       'motion_A_003_idle',
+      'motion_A_005_idle',
+      'motion_A_007_idle',
     ],
   ),
   CharacterAppearance(
@@ -152,23 +150,8 @@ final characterAppearances = <CharacterAppearance>[
       'motion_A_001_idle',
       'motion_A_002_idle',
       'motion_A_003_idle',
-      'motion_A_004_idle',
       'motion_A_005_idle',
-      'motion_A_006_idle',
       'motion_A_007_idle',
-      'motion_A_008_idle',
-      'motion_A_022_idle',
-      'motion_A_024_idle',
-      'motion_A_025_idle',
-      'motion_A_026_idle',
-      'motion_A_027_idle',
-      'motion_A_028_idle',
-      'motion_A_029_idle',
-      'motion_A_030_idle',
-      'motion_A_031_idle',
-      'motion_A_032_idle',
-      'motion_A_033_idle',
-      'motion_A_034_idle',
     ],
   ),
   CharacterAppearance(
@@ -187,7 +170,40 @@ final characterAppearances = <CharacterAppearance>[
       'motion_A_003_idle',
       'motion_A_005_idle',
       'motion_A_007_idle',
-      'motion_A_009_idle',
+    ],
+  ),
+  CharacterAppearance(
+    id: 'crf_skn_002_0008_01',
+    label: '居家睡裙·白色',
+    description: '本地内置的完整 Spine 坐姿服装资源',
+    promptDescription:
+        '莱莎穿着带褶边与花朵装饰的白色吊带睡裙，外披黄色开衫，戴黑色兔耳发带和白色花朵发饰；当前是坐姿。服装名称是应用内描述名。',
+    assetName: 'crf_skn_002_0008_01',
+    animated: true,
+    baseAppearanceId: 'seated_01',
+    idleAnimations: [
+      'motion_A_001_idle',
+      'motion_A_002_idle',
+      'motion_A_003_idle',
+      'motion_A_005_idle',
+      'motion_A_007_idle',
+    ],
+  ),
+  CharacterAppearance(
+    id: 'crf_skn_002_0009_01',
+    label: '圣诞礼裙·红色',
+    description: '本地内置的完整 Spine 坐姿服装资源',
+    promptDescription:
+        '莱莎穿着白色绒边的红色圣诞礼裙，裙摆绣有雪花，领口系着带金色铃铛的红色蝴蝶结，戴着红色圣诞帽和黑色兔耳发带；当前是坐姿。',
+    assetName: 'crf_skn_002_0009_01',
+    animated: true,
+    baseAppearanceId: 'seated_01',
+    idleAnimations: [
+      'motion_A_001_idle',
+      'motion_A_002_idle',
+      'motion_A_003_idle',
+      'motion_A_005_idle',
+      'motion_A_007_idle',
     ],
   ),
 ];
@@ -263,7 +279,9 @@ Future<List<CharacterMotionGroup>> loadCharacterMotionGroups(
 }
 
 List<CharacterMotionGroup> parseCharacterMotionGroups(String source) {
-  final json = jsonDecode(source) as Map<String, dynamic>;
+  final json = jsonDecode(
+    normalizeCharacterGestureSchema(source),
+  ) as Map<String, dynamic>;
   final emotionalGesture = json['emotionalGesture'] as Map<String, dynamic>;
   final groups = emotionalGesture['MotionGroups'] as List<dynamic>;
   final weightsByGroup = <String, Map<CharacterExpression, double>>{};
@@ -341,6 +359,7 @@ class CharacterMotionGroup {
     required this.speed2,
     required this.blendTime,
     required this.applicablePoseIds,
+    this.variantWeight = 1,
     this.applicableSittingIds = const [],
     this.emotionWeights = const {},
     this.emotionWeightsByPoseType = const {},
@@ -357,6 +376,7 @@ class CharacterMotionGroup {
   final double speed2;
   final double blendTime;
   final List<String> applicablePoseIds;
+  final double variantWeight;
   final List<String> applicableSittingIds;
   final Map<CharacterExpression, double> emotionWeights;
   final Map<String, Map<CharacterExpression, double>> emotionWeightsByPoseType;
@@ -396,6 +416,7 @@ class CharacterMotionGroup {
       speed1: number('Speed1'),
       speed2: number('Speed2'),
       blendTime: number('BlendTime', 0.3),
+      variantWeight: double.tryParse('${json['VariantWeight']}') ?? 1,
       applicablePoseIds: (json['ApplicablePoseIds'] as String? ?? '')
           .split(',')
           .map((value) => value.trim())
@@ -435,6 +456,37 @@ class CharacterMotionGroup {
   }
 }
 
+/// A direct group request can only vary within the meaning and tracks
+/// advertised by the first compatible row of that group.
+CharacterMotionGroup? chooseCharacterMotionVariant(
+  Iterable<CharacterMotionGroup> playable,
+  CharacterMotionGroup? previous,
+  Random random,
+) {
+  final variants = playable.where((group) => group.variantWeight > 0);
+  final first = variants.firstOrNull;
+  if (first == null) return null;
+  final equivalent = variants.where(
+    (group) =>
+        group.id == first.id &&
+        group.label == first.label &&
+        group.occupancy == first.occupancy &&
+        // The direct catalogue advertises this group as a sideways sway.
+        // Its second seated variant sways forward and is used by ambient play.
+        (first.id != 'grp_eh_10' || group.animation1 == first.animation1),
+  );
+  final fresh = equivalent.where(
+    (group) =>
+        group.animation1 != previous?.animation1 ||
+        group.animation2 != previous?.animation2,
+  );
+  return chooseResourceWeighted(
+    fresh.isEmpty ? equivalent : fresh,
+    (group) => group.variantWeight,
+    random,
+  );
+}
+
 CharacterMotionGroup? selectCharacterAmbientMotionGroup({
   required List<CharacterMotionGroup> groups,
   required CharacterExpression expression,
@@ -452,6 +504,7 @@ CharacterMotionGroup? selectCharacterAmbientMotionGroup({
   double weight(CharacterMotionGroup group) =>
       groupWeights[group.id] ?? group.weightFor(expression, poseType: poseType);
   bool allowed(CharacterMotionGroup group) =>
+      group.variantWeight > 0 &&
       group.supportsPose(pose) &&
       group.supportsSitting(sittingId) &&
       group.occupiedTracks.isNotEmpty &&
@@ -465,6 +518,12 @@ CharacterMotionGroup? selectCharacterAmbientMotionGroup({
       .toList();
   if (compatible.isEmpty && recentGroupIds.isNotEmpty) {
     compatible = groups.where(allowed).toList();
+    // Small pools can fit entirely in the recent window. Keep their last
+    // played group out of this draw when another eligible group remains.
+    final latest = recentGroupIds.last;
+    if (compatible.any((group) => group.id != latest)) {
+      compatible.removeWhere((group) => group.id == latest);
+    }
   }
   if (compatible.isEmpty) return null;
 
@@ -475,20 +534,17 @@ CharacterMotionGroup? selectCharacterAmbientMotionGroup({
   final pool = explore ? compatible : preferred;
   if (explore) return pool[random.nextInt(pool.length)];
 
-  final variantsPerId = <String, int>{};
+  final variantWeights = <String, double>{};
   for (final group in pool) {
-    variantsPerId[group.id] = (variantsPerId[group.id] ?? 0) + 1;
+    variantWeights[group.id] =
+        (variantWeights[group.id] ?? 0) + group.variantWeight;
   }
-  final total = pool.fold<double>(
-    0,
-    (sum, group) => sum + weight(group) / variantsPerId[group.id]!,
+  return chooseResourceWeighted(
+    pool,
+    (group) =>
+        weight(group) * (group.variantWeight / variantWeights[group.id]!),
+    random,
   );
-  var target = random.nextDouble() * total;
-  for (final group in pool) {
-    target -= weight(group) / variantsPerId[group.id]!;
-    if (target <= 0) return group;
-  }
-  return pool.last;
 }
 
 int? motionTrackForOccupancyLetter(String letter) {

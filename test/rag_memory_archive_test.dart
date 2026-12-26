@@ -83,6 +83,25 @@ void main() {
     },
   );
 
+  test('one long turn does not invalidate a saved character archive', () {
+    final longText = '大段文字🙂' * 40000;
+    final archive = RagMemoryArchive(characterId: 'sophie')
+        .put(turnId: 'u1', messageId: 'a1', user: '你好', assistant: '早安')
+        .put(
+          turnId: 'u2',
+          messageId: 'a2',
+          user: longText,
+          assistant: longText,
+        );
+    final restored = RagMemoryArchive.fromJson(
+      jsonDecode(jsonEncode(archive.toJson())),
+      characterId: 'sophie',
+    );
+    expect(restored.turns.first.user, '你好');
+    expect(restored.turns.last.user, longText);
+    expect(restored.turns.last.assistant, longText);
+  });
+
   test(
     'only completely empty foreign archive templates can migrate ownership',
     () {

@@ -7,10 +7,11 @@ import 'package:audioplayers/audioplayers.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/foundation.dart'
     show LicenseRegistry, LicenseEntryWithLineBreaks;
-import 'package:flutter/services.dart' show rootBundle;
+import 'package:flutter/services.dart' show PlatformException, rootBundle;
 import 'package:spine_flutter/spine_flutter.dart' hide Color;
 
 import 'src/app_controller.dart';
+import 'src/android_conversation_preferences.dart';
 import 'src/app_localization.dart';
 import 'src/alarm_ringing_overlay.dart';
 import 'src/app_theme.dart';
@@ -30,6 +31,8 @@ import 'src/update/resource_resolver.dart';
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
+  // RuntimeLog is already a preferences reader during bootstrap.
+  AndroidConversationPreferences.install();
   // Atlas shaders capture this value when loaded, so configure it before
   // any built-in or imported Spine textures are created.
   Atlas.filterQuality = FilterQuality.high;
@@ -190,6 +193,9 @@ class _BootstrapAppState extends State<_BootstrapApp> {
   }
 
   String _startupErrorMessage(Object error) {
+    if (error is PlatformException && error.code == 'conversation_storage') {
+      return '本地记录迁移未完成，原文件已保留。请检查剩余存储空间后重试。';
+    }
     final details = error.toString();
     final asset = RegExp(r'''Unable to load asset:\s*["']?([^"'\s]+)''')
         .firstMatch(details)
@@ -313,7 +319,9 @@ class _BootstrapAppState extends State<_BootstrapApp> {
                         Text(
                           _startupErrorMessage(_error!),
                           textAlign: TextAlign.center,
-                          style: const TextStyle(color: Color(0xFF3E3834)),
+                          style: Theme.of(context).textTheme.bodyLarge?.copyWith(
+                            color: const Color(0xFF3E3834),
+                          ),
                         ),
                         const SizedBox(height: 12),
                         TextButton.icon(

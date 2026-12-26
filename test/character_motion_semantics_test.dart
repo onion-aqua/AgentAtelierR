@@ -16,8 +16,14 @@ void main() {
   final seated = _resourceGroups('crf_skn_002_0001_01');
   final standing = _resourceGroups('crf_skn_002_0001_99');
 
-  test('the authored B007 pose exposes chest-crossed arm semantics', () {
-    final group = seated.firstWhere((group) => group.id == 'grp_b_05');
+  // Current seated rigs use FG pairs. Imported older rigs can still use B.
+  test('the legacy B007 pose exposes chest-crossed arm semantics', () {
+    final group = CharacterMotionGroup.fromJson({
+      'GroupId': 'grp_b_05',
+      'Label': 'BA-腕組み',
+      'OccupancyLetters': 'B',
+      'AnimName_1': 'motion_add_B_007_active',
+    });
     expect(group.animation1, 'motion_add_B_007_active');
     expect(group.label, contains('腕組み'));
 
@@ -52,8 +58,13 @@ void main() {
     },
   );
 
-  test('hands at the chest do not gain crossed-arm semantics', () {
-    final group = seated.firstWhere((group) => group.id == 'grp_b_07');
+  test('legacy hands at the chest do not gain crossed-arm semantics', () {
+    final group = CharacterMotionGroup.fromJson({
+      'GroupId': 'grp_b_07',
+      'Label': 'BA-両手を胸元に',
+      'OccupancyLetters': 'B',
+      'AnimName_1': 'motion_add_B_009_active',
+    });
     expect(group.animation1, 'motion_add_B_009_active');
     final semantic = characterMotionPromptDescription(group)
         .split('；资源标签')

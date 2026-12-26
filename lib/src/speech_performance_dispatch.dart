@@ -1,9 +1,66 @@
+import 'dart:async';
+
 import 'chat_segments.dart';
 
 typedef SpeechPerformanceDispatchCue = ({
   int ordinal,
   RyzaPerformanceSegment performance,
 });
+
+/// Presents aligned dialogue cues without playing several faces in one frame.
+class SpeechPerformancePlayback {
+  SpeechPerformancePlayback({
+    required this.present,
+    required this.holdFor,
+    required this.isCurrent,
+  });
+
+  final void Function(RyzaPerformanceSegment cue, {required bool showFace})
+  present;
+  final Duration Function(String text) holdFor;
+  final bool Function() isCurrent;
+  Timer? _nextLine;
+  int _lastSpokenFace = -1;
+
+  void cancelPending() {
+    _nextLine?.cancel();
+    _nextLine = null;
+  }
+
+  void followSpeech(List<SpeechPerformanceDispatchCue> cues, int? speaking) {
+    if (!isCurrent()) return;
+    for (final cue in cues) {
+      // A late clap or wave can still play. Keep the face on the line being
+      // read, including when another speaker is currently on screen.
+      final aligned = cue.ordinal == speaking;
+      present(cue.performance, showFace: aligned);
+      if (aligned) _lastSpokenFace = cue.ordinal;
+    }
+  }
+
+  void playSilently(List<SpeechPerformanceDispatchCue> cues) {
+    if (cues.isEmpty || !isCurrent()) return;
+    cancelPending();
+    var index = 0;
+    void advance() {
+      _nextLine = null;
+      if (!isCurrent()) return;
+      while (index < cues.length) {
+        final cue = cues[index++];
+        final showFace = cue.ordinal > _lastSpokenFace;
+        present(cue.performance, showFace: showFace);
+        if (showFace) {
+          if (index < cues.length) {
+            _nextLine = Timer(holdFor(cue.performance.speechText), advance);
+          }
+          return;
+        }
+      }
+    }
+
+    advance();
+  }
+}
 
 /// Dispatches each original primary dialogue line once, independently of TTS.
 ///

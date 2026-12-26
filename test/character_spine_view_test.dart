@@ -17,6 +17,9 @@ class DelayedSkinBundle extends CachingAssetBundle {
 }
 
 void main() {
+  // The delayed atlas reads fail before any native symbol is needed.
+  setUpAll(() => initSpineFlutter(useStaticLinkage: true));
+
   testWidgets(
     'late failure after skin view disposal does not update disposed state',
     (tester) async {

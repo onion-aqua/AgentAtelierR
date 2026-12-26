@@ -6,6 +6,7 @@ import 'dart:typed_data';
 import 'package:ryza_chat_mvp/src/protected_asset_format.dart';
 import 'package:ryza_chat_mvp/src/protected_asset_cache.dart';
 import 'package:ryza_chat_mvp/src/character_idle_behavior.dart';
+import 'package:ryza_chat_mvp/src/character_gesture_schema.dart';
 import 'package:ryza_chat_mvp/src/update/resource_integrity.dart';
 
 Future<void> main(List<String> arguments) async {
@@ -71,17 +72,19 @@ Future<void> main(List<String> arguments) async {
       }
       var bytes = await file.readAsBytes();
       if (suffix == '_gesture.json') {
+        final source = utf8.decode(bytes);
+        final normalized = normalizeCharacterGestureSchema(source);
+        bytes = Uint8List.fromList(utf8.encode(normalized));
         final posture = name.endsWith('_99') ? 'standing' : 'seated';
         final reference = File(
           '${sourceRoot.path}/idle_references/$posture.json',
         );
         if (reference.existsSync()) {
-          final source = utf8.decode(bytes);
           final restored = restoreMissingIdleDrivers(
-            source,
+            normalized,
             await reference.readAsString(),
           );
-          if (restored != source) {
+          if (restored != normalized) {
             bytes = Uint8List.fromList(utf8.encode(restored));
             stdout.writeln('Restored missing local idle drivers: $name');
           }

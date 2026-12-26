@@ -37,6 +37,7 @@ class RagMemoryRuntime {
     _generation++;
     _pending = null;
     _pendingQuery = null;
+    _pendingDocuments = null;
     _query = '';
     _queryVector = null;
     if (clearVectors) _vectors.clear();
@@ -47,6 +48,19 @@ class RagMemoryRuntime {
   List<double>? _queryVector;
   Future<void>? _pending;
   String? _pendingQuery;
+  List<RagMemoryDocument>? _pendingDocuments;
+
+  bool _matchesPending(List<RagMemoryDocument> documents) {
+    final pending = _pendingDocuments;
+    if (pending == null || pending.length != documents.length) return false;
+    for (var i = 0; i < pending.length; i++) {
+      if (pending[i].id != documents[i].id ||
+          pending[i].text != documents[i].text) {
+        return false;
+      }
+    }
+    return true;
+  }
 
   Future<void> prepare({
     required String query,
@@ -56,9 +70,11 @@ class RagMemoryRuntime {
   }) async {
     if (_disposed || query.trim().isEmpty || documents.isEmpty) return;
     final generation = _generation;
-    final pendingKey =
-        '$query\u0000${documents.map((document) => '${document.id}:${document.text}').join('\u0000')}';
-    if (_pendingQuery == pendingKey && _pending != null) {
+    // The pending task already holds its documents. Don't concatenate a
+    // second copy of the entire conversation just to coalesce identical work.
+    if (_pending != null &&
+        _pendingQuery == query &&
+        _matchesPending(documents)) {
       await _pending!.timeout(timeout, onTimeout: () {});
       return;
     }
@@ -134,12 +150,14 @@ class RagMemoryRuntime {
     });
     _tail = future;
     _pending = future;
-    _pendingQuery = pendingKey;
+    _pendingQuery = query;
+    _pendingDocuments = documents;
     await future.timeout(timeout, onTimeout: () {});
     future.whenComplete(() {
       if (identical(_pending, future)) {
         _pending = null;
         _pendingQuery = null;
+        _pendingDocuments = null;
       }
     });
   }

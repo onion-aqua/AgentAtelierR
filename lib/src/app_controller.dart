@@ -491,9 +491,9 @@ class CharacterPerformancePromptContext {
     'greeting_or_welcome': 'wave/acknowledge + happy/neutral',
     'listening_or_agreement': 'acknowledge + neutral/happy',
     'question_or_uncertainty': 'think + neutral/shy',
-    'explanation_or_demonstration': 'explain + confident/happy/neutral',
+    'explanation_or_demonstration': 'explain + happy/neutral',
     'discovery_or_success': 'excited + happy/laughing',
-    'surprising_change': 'surprised + surprised',
+    'surprising_change': 'surprised + neutral/shy/happy',
     'comfort_or_encouragement': 'comfort + cuddle/happy/sad',
     'playful_teasing': 'playful + tease/laughing',
     'invitation_or_closeness': 'invite + happy/cuddle/shy',
@@ -7283,9 +7283,11 @@ $japanesePunctuationRule
     // Shadow the store so the existing snapshot only writes changed values.
     // ignore: no_leading_underscores_for_local_identifiers
     final _preferences = _ChangedPreferences(this._preferences);
-    _characterSessions[activeCharacterId] = _exportCharacterSession();
+    final savingCharacter = activeCharacterId;
+    _characterSessions[savingCharacter] = _exportCharacterSession();
     await Future.wait<void>([
-      _preferences.setString('active_character_id_v1', activeCharacterId),
+      if (savingCharacter != CharacterRuntimeIds.ryza)
+        _preferences.setString('active_character_id_v1', savingCharacter),
       _preferences.setString(
         _bodySensitivityPreferenceKey,
         jsonEncode(_bodySensitivity.toJson()),
@@ -7556,6 +7558,12 @@ $japanesePunctuationRule
         jsonEncode(alchemyState.toJson()),
       ),
     ]);
+    // Ryza restores from the shared current-message keys, Sophie from her
+    // dedicated session. Never point a restart at Ryza while those files
+    // still contain Sophie's last conversation.
+    if (savingCharacter == CharacterRuntimeIds.ryza) {
+      await _preferences.setString('active_character_id_v1', savingCharacter);
+    }
   }
 
   @override

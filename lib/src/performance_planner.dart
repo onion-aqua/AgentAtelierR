@@ -22,6 +22,35 @@ class PerformancePlanner {
     '',
   );
 
+  /// An idle pose may change while the planner is answering. Keep the face
+  /// and any gestures still advertised with the same meaning in this posture.
+  static String forCurrentCapabilities(
+    String planned, {
+    required CharacterPerformancePromptContext original,
+    required CharacterPerformancePromptContext current,
+  }) {
+    if (original.appearanceId != current.appearanceId) {
+      return withoutControls(planned);
+    }
+    if (original.revision == current.revision) return planned;
+    return planned.replaceAllMapped(
+      RegExp(r'\[(action|posture)\s*:([^\]\r\n]*)\]', caseSensitive: false),
+      (match) {
+        if (match[1]!.toLowerCase() == 'posture' ||
+            !current.resourcesReady ||
+            current.posture != original.posture) {
+          return '';
+        }
+        final id = match[2]!.trim();
+        final previous = original.playableMotionGroupDescriptions[id] ??
+            original.playableActionDescriptions[id];
+        final available = current.playableMotionGroupDescriptions[id] ??
+            current.playableActionDescriptions[id];
+        return available != null && available == previous ? match[0]! : '';
+      },
+    );
+  }
+
   Future<String> plan({
     required String userInput,
     required String source,

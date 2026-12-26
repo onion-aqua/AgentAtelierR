@@ -1,5 +1,7 @@
 import 'package:flutter_test/flutter_test.dart';
+import 'package:ryza_chat_mvp/src/character_appearance.dart';
 import 'package:ryza_chat_mvp/src/character_wake_variants.dart';
+import 'package:ryza_chat_mvp/src/local_skin_store.dart';
 
 void main() {
   const stretches = [
@@ -37,19 +39,84 @@ void main() {
         '${stretches[variant]}_ignore',
       );
     }
+    final archived = stretches
+        .map((name) => 'work/old_motion/${name}_ignore')
+        .toSet();
+    for (var variant = 0; variant < 3; variant++) {
+      expect(
+        select(archived, variant: variant).stretch,
+        'work/old_motion/${stretches[variant]}_ignore',
+      );
+    }
   });
+
+  test(
+    'costumes without a stretch cover the mouth using their own arm clips',
+    () {
+      const clips = {
+        'motion_add_F_030_active',
+        'motion_add_G_030_active',
+        'motion_add_F_051_active',
+        'motion_add_G_051_active',
+      };
+      final left = select(clips, appearance: 'summer_yellow_01');
+      expect(left.stretch, isNull);
+      expect(left.yawnLeft, 'motion_add_F_030_active');
+      expect(left.yawnRight, 'motion_add_G_051_active');
+      final right = select(clips, appearance: 'summer_yellow_01', variant: 1);
+      expect(right.yawnLeft, 'motion_add_F_051_active');
+      expect(right.yawnRight, 'motion_add_G_030_active');
+      for (final motion in [
+        select(clips, sitting: 'sitting_agura'),
+        select(clips, appearance: 'standing_99'),
+        select(clips, pose: 'motion_A_003_idle'),
+        select({'motion_add_F_030_active'}),
+      ]) {
+        expect(motion.yawnLeft, isNull);
+        expect(motion.yawnRight, isNull);
+      }
+    },
+  );
 
   test('missing variants fall back within the same stretch family', () {
     expect(select({stretches[2]}, variant: 2).stretch, stretches[2]);
     expect(select({'motion_add_B_001_active'}).stretch, isNull);
     expect(select({}).stretch, isNull);
     expect(select({...stretches}, appearance: 'standing_99').stretch, isNull);
-    for (final skin in ['relaxed_shirt_01', 'crf_skn_002_0004_01']) {
+    for (final skin in [
+      'relaxed_shirt_01',
+      'crf_skn_002_0004_01',
+      'crf_skn_002_0009_01',
+    ]) {
       expect(
         select({...stretches}, appearance: skin).stretch,
         isNull,
-        reason: 'T-shirt sleeve attachments do not follow raised upper arms',
+        reason: 'The sleeves on $skin do not follow raised upper arms',
       );
+    }
+  });
+
+  test('imported and built-in Santa outfits use the same sleeved rig', () {
+    const id = 'local_santa';
+    const base = 'crf_skn_002_0009_01';
+    final record = {'id': id, 'base': base, 'label': 'Santa'};
+    LocalSkinStore.instance.skins.add(record);
+    addTearDown(() {
+      LocalSkinStore.instance.skins.remove(record);
+      characterAppearances.removeWhere((skin) => skin.id == id);
+    });
+    registerLocalSkinAppearances();
+    for (final outfit in [base, id]) {
+      final skin = characterAppearanceById(outfit);
+      expect(skin.wakeAppearanceId, base);
+      final wake = select({
+        for (final clip in stretches) 'work/old_motion/${clip}_ignore',
+        'motion_add_F_030_active',
+        'motion_add_G_051_active',
+      }, appearance: skin.wakeAppearanceId);
+      expect(wake.stretch, isNull);
+      expect(wake.yawnLeft, 'motion_add_F_030_active');
+      expect(wake.yawnRight, 'motion_add_G_051_active');
     }
   });
 

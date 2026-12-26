@@ -316,6 +316,31 @@ void main() {
   });
 
   testWidgets(
+    'the Santa outfit is selectable between the nightdress and import card',
+    (tester) async {
+      CharacterAppearance? selected;
+      await showPicker(
+        tester,
+        size: const Size(390, 760),
+        appearances: characterAppearances,
+        selectedId: 'crf_skn_002_0008_01',
+        onSelected: (appearance) => selected = appearance,
+      );
+
+      await tester.drag(
+        find.byType(AppearancePickerPage),
+        const Offset(-220, 0),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('圣诞礼裙·红色'), findsOneWidget);
+      expect(find.byKey(const ValueKey('outfit-import-card')), findsOneWidget);
+      expect(selected, isNull);
+      await tester.tap(find.byKey(const ValueKey('outfit-equip-button')));
+      expect(selected?.id, 'crf_skn_002_0009_01');
+    },
+  );
+
+  testWidgets(
     'exposed card is tappable and import actions live in final card',
     (tester) async {
       await showPicker(tester, size: const Size(320, 568), onSelected: (_) {});
@@ -659,4 +684,41 @@ void main() {
     );
     expect(tester.takeException(), isNull);
   });
+  testWidgets(
+    'texture layout changes immediately show a reimport warning and disable old selection',
+    (tester) async {
+      final store = LocalSkinStore.instance;
+      final png = Uint8List(33)
+        ..setAll(0, [137, 80, 78, 71, 13, 10, 26, 10])
+        ..setAll(12, 'IHDR'.codeUnits);
+      ByteData.sublistView(png)
+        ..setUint32(16, 2)
+        ..setUint32(20, 2);
+      final appearance = characterAppearances.first;
+      await tester.runAsync(
+        () => store.importTexture(appearance.assetName, png, png),
+      );
+      await showPicker(tester, size: const Size(390, 760), onSelected: (_) {});
+      await tester.runAsync(() async {
+        await store.textureFor(
+          appearance.assetName,
+          currentAtlas: Uint8List.fromList([1]),
+          upgradedBuiltIn: true,
+        );
+      });
+      await tester.pump();
+      expect(find.text('皮肤资源已更新，请重新导入贴图'), findsOneWidget);
+      await tester.tap(
+        find.byKey(ValueKey('outfit-texture-menu-${appearance.id}')),
+      );
+      await tester.pumpAndSettle();
+      final item = tester.widget<PopupMenuItem<bool>>(
+        find.widgetWithText(PopupMenuItem<bool>, '导入贴图'),
+      );
+      expect(item.enabled, isFalse);
+      expect(find.text('皮肤资源已更新，请重新导入贴图。原图仍保留。'), findsOneWidget);
+      await tester.runAsync(() => store.deleteTexture(appearance.assetName));
+      expect(tester.takeException(), isNull);
+    },
+  );
 }

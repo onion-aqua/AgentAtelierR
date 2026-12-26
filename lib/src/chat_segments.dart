@@ -1287,16 +1287,50 @@ String conversationTextForAssistantResponse(
       : displayTextForAssistantResponse(response);
 }
 
+/// The scrolling list is lazy per message, but both layouts eagerly build all
+/// lines and speaker runs within a message. Bound that work before parsing.
+ChatMessage chatMessageForDisplay(ChatMessage message) {
+  final text = message.isUser ? message.text : message.displayText;
+  if (text.length <= 4096 &&
+      '\n'.allMatches(text).elementAtOrNull(63) == null &&
+      (message.isUser ||
+          _inlineSpeakerPrefix.allMatches(text).elementAtOrNull(63) == null)) {
+    return message;
+  }
+
+  // Remove private blocks before cutting a preview so a closing tag outside
+  // the preview cannot change which part of the response is visible.
+  String preview(String source) =>
+      source.substring(0, chatTextBoundary(source, 320));
+  var prefix = preview(text);
+  if (!message.isUser && prefix.contains('<')) {
+    prefix = preview(filterAssistantControlMarkup(text));
+  }
+  var end = '\n'.allMatches(prefix).elementAtOrNull(5)?.start ?? prefix.length;
+  if (!message.isUser) {
+    final speaker = _inlineSpeakerPrefix.allMatches(prefix).elementAtOrNull(6);
+    if (speaker != null && speaker.start < end) end = speaker.start;
+  }
+  return message.copyWith(text: '${prefix.substring(0, end).trimRight()}…');
+}
+
+int chatTextBoundary(String text, int offset) {
+  if (offset >= text.length) return text.length;
+  if (offset <= 0) return 0;
+  final unit = text.codeUnitAt(offset);
+  return unit >= 0xdc00 && unit <= 0xdfff ? offset - 1 : offset;
+}
+
 /// Display indices only: never remove original segments from storage or speech.
 List<int> dialogueDisplayIndices(
   List<ChatSegment> segments,
   bool translationOnly,
-) => [
-  for (var i = 0; i < segments.length; i++)
-    if (!translationOnly ||
-        !segments.any(
-          (segment) => segment.speaker == ChatSpeaker.translation,
-        ) ||
-        segments[i].speaker == ChatSpeaker.translation)
-      i,
-];
+) {
+  final hideOriginals =
+      translationOnly &&
+      segments.any((segment) => segment.speaker == ChatSpeaker.translation);
+  return [
+    for (var i = 0; i < segments.length; i++)
+      if (!hideOriginals || segments[i].speaker == ChatSpeaker.translation) i,
+  ];
+}

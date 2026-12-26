@@ -84,6 +84,8 @@ void main() {
     '0005_01',
     '0006_01',
     '0007_01',
+    '0008_01',
+    '0009_01',
   ]) {
     final root = 'assets/character/ryza/crf_skn_002_$id/crf_skn_002_$id';
     test(
@@ -99,7 +101,7 @@ void main() {
           final standing = id.endsWith('99');
           final appearance = characterAppearances
               .firstWhere((skin) => skin.assetName == 'crf_skn_002_$id')
-              .id;
+              .wakeAppearanceId;
           final state = drawable.animationState;
           state.setAnimationByName(0, 'motion_A_001_idle', true);
           final sleep = resolveStartupSleepFace(
@@ -135,10 +137,15 @@ void main() {
             );
           }
           expect(wake.touch, isNotNull);
-          if (!standing && id != '0007_01' && id != '0004_01') {
+          if (id == '0001_01') {
             expect(wake.stretch, isNotNull);
+          } else {
+            expect(wake.stretch, isNull);
+            if (!standing) {
+              expect(wake.yawnLeft, 'motion_add_F_030_active');
+              expect(wake.yawnRight, 'motion_add_G_051_active');
+            }
           }
-          if (id == '0004_01') expect(wake.stretch, isNull);
           debugPrint(
             '$id touch=${wake.touch} stretch=${wake.stretch} mouth=${wake.yawnMouth} tear=${wake.tear}',
           );

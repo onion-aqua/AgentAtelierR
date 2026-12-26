@@ -4,6 +4,7 @@ import 'dart:math';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:ryza_chat_mvp/src/character_resource_behavior.dart';
+import 'package:ryza_chat_mvp/src/character_gesture_schema.dart';
 
 CharacterResourceBehavior parseProfiles(Map<String, Object?> profiles) =>
     CharacterResourceBehavior.parse(
@@ -14,6 +15,70 @@ CharacterResourceBehavior parseProfiles(Map<String, Object?> profiles) =>
     );
 
 void main() {
+  test(
+    'effect-free authored tiers remain distinct from missing effect tables',
+    () {
+      final behavior = parseProfiles({
+        'crying': {
+          'intensityProfiles': {
+            'weak': {'effectSets': []},
+            'normal': {
+              'effectSets': [
+                {'names': []},
+              ],
+            },
+            'strong': <String, Object?>{},
+          },
+        },
+      });
+      for (final tier in ['weak', 'normal']) {
+        final profile = behavior.profile('crying', tier)!;
+        expect(profile.hasEffectSets, isTrue);
+        expect(profile.chooseEffects(Random(9)), isEmpty);
+      }
+      expect(behavior.profile('crying', 'strong')!.hasEffectSets, isFalse);
+    },
+  );
+  test('facial rerolls change the visible pose within the playable set', () {
+    final profile = parseProfiles({
+      'neutral': {
+        'intensityProfiles': {
+          'normal': {
+            'expressionSets': [
+              for (final (id, eye) in [
+                ('a', 'eye_1'),
+                ('b', 'eye_1'),
+                ('c', 'eye_2'),
+                ('d', 'missing'),
+              ])
+                {'id': id, 'eyeOpen': eye, 'eyebrow': 'brow', 'mouth': 'mouth'},
+            ],
+          },
+        },
+      },
+    }).profiles['neutral']!;
+    var face = profile.expressionSets.first;
+    final random = Random(7);
+    for (var i = 0; i < 20; i++) {
+      final next = profile.chooseExpression(
+        random,
+        previous: face,
+        isPlayable: (set) => set.eyeOpen != 'missing',
+      )!;
+      expect(next.restingPose, isNot(face.restingPose));
+      face = next;
+    }
+    final only = profile.expressionSets.first;
+    expect(
+      profile.chooseExpression(
+        random,
+        previous: only,
+        isPlayable: (item) => item == only,
+      ),
+      only,
+    );
+    expect(profile.chooseExpression(random, isPlayable: (_) => false), isNull);
+  });
   test('pose transitions stay within the current base pose types', () {
     final behavior = CharacterResourceBehavior.parse(
       jsonEncode({
@@ -48,7 +113,7 @@ void main() {
       'all three intensity catalogs remain complete: $skin',
       () {
         final source = file.readAsStringSync();
-        final raw = jsonDecode(source) as Map;
+        final raw = jsonDecode(normalizeCharacterGestureSchema(source)) as Map;
         final profiles = raw['emotionalGesture']['EmotionProfilesV4'] as Map;
         final parsed = CharacterResourceBehavior.parse(source);
         for (final emotion in profiles.entries) {
@@ -117,7 +182,9 @@ void main() {
       'reads every authored normal expression and enabled attitude in $skin',
       () {
         final source = resource.readAsStringSync();
-        final raw = jsonDecode(source) as Map<String, dynamic>;
+        final raw = jsonDecode(
+          normalizeCharacterGestureSchema(source),
+        ) as Map<String, dynamic>;
         final sourceProfiles =
             (raw['emotionalGesture'] as Map)['EmotionProfilesV4'] as Map;
         final behavior = CharacterResourceBehavior.parse(source);

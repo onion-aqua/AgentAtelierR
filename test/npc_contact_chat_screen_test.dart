@@ -12,6 +12,7 @@ import 'package:ryza_chat_mvp/src/app_localization.dart';
 import 'package:ryza_chat_mvp/src/chat_screen.dart';
 import 'package:ryza_chat_mvp/src/npc_messages_page.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:spine_flutter/spine_flutter.dart' show initSpineFlutter;
 
 /// Exercises the real screen's send, streamed reply, confirmation and virtual
 /// phone flow. The only service is a loopback fixture, never a live provider.
@@ -27,6 +28,8 @@ void main() {
     'agent_atelier_r/companion_runtime/events',
   };
   setUpAll(() async {
+    // Atlas loading reads the bindings before the fixture intercepts the asset.
+    await initSpineFlutter(useStaticLinkage: true);
     for (final name in audioChannels) {
       messenger.setMockMethodCallHandler(
         MethodChannel(name),

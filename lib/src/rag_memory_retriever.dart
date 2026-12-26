@@ -202,7 +202,7 @@ class RagMemoryRetriever {
         maxChars <= 0) {
       return const [];
     }
-    final queryTerms = _terms(query);
+    final (queryTerms, _) = _terms(query);
     final queryVector = _normalVector(queryEmbedding);
     if (queryTerms.isEmpty && queryVector == null) return const [];
     final valid = documents
@@ -225,8 +225,7 @@ class RagMemoryRetriever {
           : keywords is String
           ? '${doc.text} $keywords'
           : doc.text;
-      final terms = _terms(source);
-      final length = terms.values.fold<int>(0, (a, b) => a + b);
+      final (terms, length) = _terms(source, queryTerms: queryTerms);
       totalLength += length;
       for (final term in terms.keys) {
         frequencies[term] = (frequencies[term] ?? 0) + 1;
@@ -309,12 +308,20 @@ class RagMemoryRetriever {
     return selected;
   }
 
-  static Map<String, int> _terms(String input) {
-    final terms = <String, int>{};
+  static (Map<String, int>, int) _terms(
+    String input, {
+    Map<String, int>? queryTerms,
+  }) {
+    Map<String, int>? terms;
+    var length = 0;
     final lower = input.toLowerCase();
     void add(String term) {
       if (_latinStop.contains(term) || _cjkStop.contains(term)) return;
-      terms[term] = (terms[term] ?? 0) + 1;
+      // BM25 normalizes by all tokens but only scores terms in the query.
+      length++;
+      if (queryTerms != null && !queryTerms.containsKey(term)) return;
+      final counts = terms ??= <String, int>{};
+      counts[term] = (counts[term] ?? 0) + 1;
     }
 
     for (final match in _latin.allMatches(lower)) {
@@ -343,7 +350,7 @@ class RagMemoryRetriever {
         }
       }
     }
-    return terms;
+    return (terms ?? const <String, int>{}, length);
   }
 
   static List<double>? _normalVector(List<double>? vector) {

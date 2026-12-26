@@ -72,7 +72,21 @@ class ProtectedCharacterAssets {
     String assetName,
   ) async {
     final files = await originalFilesFor(assetName);
-    final texture = await LocalSkinStore.instance.textureFor(assetName);
+    final atlas = files.entries
+        .firstWhere((entry) => entry.key.endsWith('.atlas'))
+        .value;
+    final skeleton = files.entries
+        .firstWhere((entry) => entry.key.endsWith('.skel'))
+        .value;
+    final upgradedBuiltIn =
+        assetName.startsWith('crf_skn_002_') &&
+        skeleton.length >= 13 &&
+        String.fromCharCodes(skeleton.sublist(9, 13)) == '4.3.';
+    final texture = await LocalSkinStore.instance.textureFor(
+      assetName,
+      currentAtlas: atlas,
+      upgradedBuiltIn: upgradedBuiltIn,
+    );
     return ProtectedCharacterAssetBundle.withTexture(files, texture);
   }
 

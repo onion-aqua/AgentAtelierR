@@ -23,6 +23,8 @@ void main() {
     '0005_01',
     '0006_01',
     '0007_01',
+    '0008_01',
+    '0009_01',
   ]) {
     final root = 'assets/character/ryza/crf_skn_002_$id/crf_skn_002_$id';
     test(
@@ -39,7 +41,7 @@ void main() {
         final skin = characterAppearances.firstWhere(
           (skin) => skin.assetName == 'crf_skn_002_$id',
         );
-        final appearance = skin.id;
+        final appearance = skin.wakeAppearanceId;
         final state = drawable.animationState;
         bool has(String name) =>
             drawable.skeletonData.findAnimation(name) != null;
@@ -92,6 +94,8 @@ void main() {
               'variant': variant,
               'touch': wake.touch,
               'stretch': wake.stretch,
+              'yawn_left': wake.yawnLeft,
+              'yawn_right': wake.yawnRight,
               'mouth': wake.yawnMouth,
               'tear': wake.tear,
             });
@@ -131,9 +135,7 @@ void main() {
             }
             if (render) frames.add(await _render(drawable, crop));
           }
-          if (appearance != 'standing_99' &&
-              id != '0007_01' &&
-              id != '0004_01') {
+          if (id == '0001_01') {
             expect(
               chosen.length,
               3,
@@ -142,6 +144,20 @@ void main() {
           } else {
             expect(chosen, isEmpty);
           }
+          final yawn = CharacterWakePerformance(
+            state: state,
+            data: drawable.skeletonData,
+            appearanceId: appearance,
+            pose: 'motion_A_001_idle',
+          );
+          if (id != '0001_01' && appearance != 'standing_99') {
+            expect(yawn.yawnLeft, 'motion_add_F_030_active');
+            expect(yawn.yawnRight, 'motion_add_G_051_active');
+          } else {
+            expect(yawn.yawnLeft, isNull);
+            expect(yawn.yawnRight, isNull);
+          }
+          yawn.clear();
           final contacts = <String>[];
           for (var part = 1; part <= 7; part++) {
             reset();

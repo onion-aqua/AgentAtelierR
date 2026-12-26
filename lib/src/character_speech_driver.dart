@@ -1,6 +1,8 @@
 import 'dart:convert';
 import 'dart:math';
 
+import 'character_gesture_schema.dart';
+
 import 'conversation_motion_policy.dart';
 
 /// Spine's native findBone aborts the process for an empty name.
@@ -88,7 +90,9 @@ class CharacterPerformanceProfile {
       CharacterPerformanceProfile._(const [], const {}, const {});
 
   factory CharacterPerformanceProfile.parse(String source) {
-    final json = jsonDecode(source) as Map<String, dynamic>;
+    final json = jsonDecode(
+      normalizeCharacterGestureSchema(source),
+    ) as Map<String, dynamic>;
     final gesture = json['emotionalGesture'] as Map<String, dynamic>?;
     final rig = json['rigConfig'] as Map<String, dynamic>?;
     Map<String, String> bones(String key) => {

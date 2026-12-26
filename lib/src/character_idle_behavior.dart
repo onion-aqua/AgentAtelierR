@@ -1,14 +1,62 @@
 import 'dart:convert';
 import 'dart:math';
 
-/// Speaking may reuse authored torso beats, but must not invent arm/leg gestures
-/// or ignore a pose-specific zero weight.
+import 'character_gesture_schema.dart';
+
+/// A speaking torso beat needs a positive weight for the active pose.
 bool isSpeakingTorsoMotion(String occupancy, double? authoredWeight) =>
     occupancy.isNotEmpty &&
     occupancy.split('').every((part) => part == 'E' || part == 'H') &&
     authoredWeight != null &&
     authoredWeight.isFinite &&
     authoredWeight > 0;
+
+/// Quiet hand positions that work between lines without implying a request
+/// such as pointing, clapping, inviting a hug or asking the listener to stop.
+bool isConversationHandRest(
+  String groupId,
+  String occupancy,
+  String sittingId,
+) =>
+    occupancy == 'FG' &&
+    switch (sittingId) {
+      'sitting_normal' => const {
+        'grp_fg_022', // Hands together on thighs.
+        'grp_fg_102', 'grp_fg_202', // Hand on hip.
+        'grp_fg_106', 'grp_fg_206', // Hand at chin.
+        'grp_fg_111', 'grp_fg_211', // Hand near mouth.
+      }.contains(groupId),
+      'standing' => const {
+        'grp_fg_004', // Hands behind back.
+        'grp_fg_f_002', 'grp_fg_g_002', // Hand on hip.
+        'grp_fg_g_009', // Hand at cheek.
+      }.contains(groupId),
+      _ => false,
+    };
+
+Map<String, double>? conversationArmWeights(
+  Map<String, dynamic> profiles,
+  String emotion,
+  String intensity,
+  String? poseType,
+) {
+  final profile = profiles[emotion];
+  if (profile is! Map) return null;
+  final levels = profile['intensityProfiles'];
+  if (levels is! Map) return null;
+  final level = levels[intensity] ?? levels['normal'];
+  if (level is! Map) return null;
+  final scoped = level['armGroupWeightsByPoseType'];
+  final weights =
+      (scoped is Map ? scoped[poseType] ?? scoped[''] : null) ??
+      level['armGroupWeights'];
+  if (weights is! Map) return null;
+  return {
+    for (final entry in weights.entries)
+      if (entry.key is String && entry.value is num)
+        entry.key as String: (entry.value as num).toDouble(),
+  };
+}
 
 /// These leg groups can play under speech; other C groups change posture.
 bool isSpeakingLegMotion(String occupancy, String groupId) {
@@ -51,12 +99,13 @@ Map<String, double>? idleTorsoWeights(
 /// Restores only missing ambient driver data. Costume-specific poses, groups,
 /// expressions and explicit empty bindings remain authoritative.
 String restoreMissingIdleDrivers(String source, String reference) {
-  final current = jsonDecode(source) as Map<String, dynamic>;
+  final normalized = normalizeCharacterGestureSchema(source);
+  final current = jsonDecode(normalized) as Map<String, dynamic>;
   final original = jsonDecode(reference) as Map<String, dynamic>;
   final gesture = current['emotionalGesture'] as Map<String, dynamic>?;
   final fallback = original['emotionalGesture'] as Map<String, dynamic>?;
-  if (gesture == null || fallback == null) return source;
-  if (fallback['DriverDefs'] is! List) return source;
+  if (gesture == null || fallback == null) return normalized;
+  if (fallback['DriverDefs'] is! List) return normalized;
   gesture.putIfAbsent('DriverDefs', () => fallback['DriverDefs']);
   final profiles = gesture['EmotionProfilesV4'] as Map? ?? {};
   final originalProfiles = fallback['EmotionProfilesV4'] as Map? ?? {};

@@ -1,9 +1,10 @@
 import 'dart:convert';
 import 'dart:math';
 
+import 'character_gesture_schema.dart';
 import 'character_motion_dynamics.dart';
 
-/// The legacy gesture resource's authored dialogue behavior.
+/// The gesture resource's authored dialogue behavior.
 ///
 /// Animation names are kept verbatim: some eye/mouth names are stems and must
 /// be resolved against the active skeleton before they can be played.
@@ -20,6 +21,7 @@ class CharacterResourceBehavior {
     this.poseTypeTransitions = const {},
     this.fingerTracking = const CharacterFingerTracking(),
     this.lipSyncClosure = const CharacterLipSyncClosure(),
+    this.expressionInterval,
   });
 
   final Map<String, CharacterResourceEmotionProfile> profiles;
@@ -37,6 +39,7 @@ class CharacterResourceBehavior {
   final Map<String, Map<String, double>> poseTypeTransitions;
   final CharacterFingerTracking fingerTracking;
   final CharacterLipSyncClosure lipSyncClosure;
+  final ({double minimum, double maximum})? expressionInterval;
 
   String? choosePoseType(
     List<String> available,
@@ -65,31 +68,59 @@ class CharacterResourceBehavior {
     } on FormatException {
       return const CharacterResourceBehavior._({});
     }
-    final root = _map(decoded);
+    final root = normalizeCharacterGestureData(_map(decoded));
     final gesture = _map(root['emotionalGesture']);
     final emotions = _map(gesture['EmotionProfilesV4']);
     final config = _map(root['projectConfig']);
     final closedEye = _text(config['closedEyeAnimation']);
+    final reroll = _map(_map(config['vap'])['reroll']);
+    final expressionTiming = _map(reroll['expression']);
+    final minimum = _number(expressionTiming['minSeconds']);
+    final maximum = _number(expressionTiming['maxSeconds']);
+    // Schema 5 keeps the eye sequence in FaceGroups, including in previously
+    // packed profiles. The projected expression id identifies its source row.
+    final eyeSequences = <String, ({String rest, int repeats})>{};
+    for (final entry in _list(gesture['FaceGroups'])) {
+      final row = _map(entry);
+      final rest = _text(row['EyeOpenAfterRepeat']);
+      final repeats = _number(row['EyeOpenRepeatCount'])?.toInt() ?? 0;
+      if (rest.isNotEmpty && repeats > 0) {
+        eyeSequences['${row['GroupId']}:${row['VariantIndex'] ?? 0}'] = (
+          rest: rest,
+          repeats: repeats,
+        );
+      }
+    }
     final result = <String, CharacterResourceEmotionProfile>{};
     final variants = <String, Map<String, CharacterResourceEmotionProfile>>{};
     for (final entry in emotions.entries) {
       final name = entry.key.trim().toLowerCase();
       final data = _map(entry.value);
       if (name.isEmpty || data.isEmpty) continue;
-      result[name] = CharacterResourceEmotionProfile._parse(data, closedEye);
       variants[name] = Map.unmodifiable({
         for (final level in ['weak', 'normal', 'strong'])
           if (_map(data['intensityProfiles']).containsKey(level))
             level: CharacterResourceEmotionProfile._parse(
               data,
               closedEye,
+              eyeSequences,
               level,
             ),
       });
+      result[name] =
+          variants[name]!['normal'] ??
+          CharacterResourceEmotionProfile._parse(data, closedEye, eyeSequences);
     }
     return CharacterResourceBehavior._(
       Map.unmodifiable(result),
       intensityProfiles: Map.unmodifiable(variants),
+      expressionInterval:
+          minimum != null &&
+              minimum > 0 &&
+              maximum != null &&
+              maximum >= minimum
+          ? (minimum: minimum, maximum: maximum)
+          : null,
       effectAnimations: Map.unmodifiable({
         for (final entry in _map(config['fxOnAnimNames']).entries)
           if (entry.value is String) entry.key: entry.value as String,
@@ -207,7 +238,9 @@ class CharacterFingerTracking {
 
 class CharacterResourceEmotionProfile {
   const CharacterResourceEmotionProfile._({
+    this.hasEffectSets = false,
     this.effectSets = const [],
+    this.effectSetWeights = const [],
     required this.expressionSets,
     required this.basePoses,
     required this.mixDurationEye,
@@ -223,6 +256,8 @@ class CharacterResourceEmotionProfile {
 
   final List<ResourceExpressionSet> expressionSets;
   final List<List<String>> effectSets;
+  final bool hasEffectSets;
+  final List<double> effectSetWeights;
   final List<ResourceBasePose> basePoses;
   final double mixDurationEye;
   final double mixDurationEyebrow;
@@ -235,17 +270,48 @@ class CharacterResourceEmotionProfile {
   final Map<String, List<ResourceAttitudeBinding>>
   fixedGestureBindingsByAttitude;
 
+  List<String> chooseEffects(Random random) {
+    if (effectSets.isEmpty) return const [];
+    final index = chooseResourceWeighted<int>(
+      List.generate(effectSets.length, (index) => index),
+      (index) => effectSetWeights[index],
+      random,
+    );
+    return index == null ? const [] : effectSets[index];
+  }
+
+  ResourceExpressionSet? chooseExpression(
+    Random random, {
+    required bool Function(ResourceExpressionSet) isPlayable,
+    ResourceExpressionSet? previous,
+  }) {
+    final available = expressionSets.where(isPlayable).toList();
+    final alternatives = previous == null
+        ? available
+        : available
+              .where((face) => face.restingPose != previous.restingPose)
+              .toList();
+    return chooseResourceWeighted(
+      alternatives.isEmpty ? available : alternatives,
+      (face) => face.weight,
+      random,
+    );
+  }
+
   factory CharacterResourceEmotionProfile._parse(
     Map<String, Object?> data,
-    String closedEyeFallback, [
+    String closedEyeFallback,
+    Map<String, ({String rest, int repeats})> eyeSequences, [
     String intensity = 'normal',
   ]) {
     final normal = _map(_map(data['intensityProfiles'])[intensity]);
     final expressions = <ResourceExpressionSet>[];
     for (final value in _list(normal['expressionSets'])) {
+      final row = _map(value);
       final expression = ResourceExpressionSet._parse(
-        _map(value),
+        row,
         closedEyeFallback,
+        eyeSequences[_text(row['id'])],
       );
       if (expression != null) expressions.add(expression);
     }
@@ -281,12 +347,17 @@ class CharacterResourceEmotionProfile {
     final rerollMin = _positive(normal['poseRerollIntervalMin'], 5);
     final rerollMax = _positive(normal['poseRerollIntervalMax'], 8);
     final lipSync = _text(data['lipSyncScrubClip']);
+    final effects = _list(normal['effectSets'])
+        .map(_map)
+        .where((value) => _weight(value) > 0)
+        .toList();
     return CharacterResourceEmotionProfile._(
+      hasEffectSets: normal['effectSets'] is List,
       effectSets: List.unmodifiable([
-        for (final value in _list(normal['effectSets']))
-          if (_weight(_map(value)) > 0)
-            List<String>.unmodifiable(_strings(_map(value)['names'])),
+        for (final value in effects)
+          List<String>.unmodifiable(_strings(value['names'])),
       ]),
+      effectSetWeights: List.unmodifiable(effects.map(_weight)),
       expressionSets: List.unmodifiable(expressions),
       basePoses: List.unmodifiable(poses),
       mixDurationEye: _nonNegative(normal['mixDurationEye'], 0.45),
@@ -310,6 +381,9 @@ class ResourceExpressionSet {
     required this.eyebrow,
     required this.mouth,
     this.weight = 1,
+    this.lipSyncScrubClip,
+    this.eyeOpenAfterRepeat,
+    this.eyeOpenRepeatCount = 0,
   });
 
   final String id;
@@ -318,11 +392,17 @@ class ResourceExpressionSet {
   final String eyebrow;
   final String mouth;
   final double weight;
+  final String? lipSyncScrubClip;
+  final String? eyeOpenAfterRepeat;
+  final int eyeOpenRepeatCount;
+  (String, String, String) get restingPose =>
+      (eyeOpenAfterRepeat ?? eyeOpen, eyebrow, mouth);
 
   static ResourceExpressionSet? _parse(
     Map<String, Object?> data,
-    String closedEyeFallback,
-  ) {
+    String closedEyeFallback, [
+    ({String rest, int repeats})? sourceSequence,
+  ]) {
     final eye = _text(data['eyeOpen']);
     final brow = _text(data['eyebrow']);
     final mouth = _text(data['mouth']);
@@ -331,13 +411,23 @@ class ResourceExpressionSet {
       return null;
     }
     final closedEye = _text(data['eyeClosed']);
+    final rest = sourceSequence?.rest ?? _text(data['eyeOpenAfterRepeat']);
+    final repeats =
+        sourceSequence?.repeats ??
+        _number(data['eyeOpenRepeatCount'])?.toInt() ??
+        0;
     return ResourceExpressionSet(
       id: _text(data['id']),
       eyeOpen: eye,
       eyeClosed: closedEye.isEmpty ? closedEyeFallback : closedEye,
       eyebrow: brow,
       mouth: mouth,
+      eyeOpenAfterRepeat: rest.isNotEmpty && repeats > 0 ? rest : null,
+      eyeOpenRepeatCount: repeats,
       weight: weight,
+      lipSyncScrubClip: _text(data['lipSyncScrubClip']).isEmpty
+          ? null
+          : _text(data['lipSyncScrubClip']),
     );
   }
 }

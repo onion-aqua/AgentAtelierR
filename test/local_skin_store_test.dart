@@ -27,13 +27,19 @@ Uint8List package({
   String? extra,
   String? previewName,
   Uint8List? previewBytes,
+  String spineVersion = '4.2.43',
 }) {
   final archive = Archive();
   void add(String name, List<int> bytes) =>
       archive.addFile(ArchiveFile('$prefix$name', bytes.length, bytes));
   add('skin.atlas', utf8.encode('skin.png\nsize:2,3\n'));
   add('skin.png', png(2, 3));
-  add('skin.skel', [...List.filled(8, 0), 7, ...ascii.encode('4.2.43'), 0]);
+  add('skin.skel', [
+    ...List.filled(8, 0),
+    spineVersion.length + 1,
+    ...ascii.encode(spineVersion),
+    0,
+  ]);
   if (!missing) {
     add(
       'skin_gesture.json',
@@ -76,6 +82,23 @@ void main() {
       containsAll(['skin.atlas', 'skin.png', 'skin.skel', 'skin_gesture.json']),
     );
   });
+  test(
+    'imports supported Spine runtime versions and rejects other versions',
+    () {
+      for (final version in ['4.2.43', '4.3.26']) {
+        expect(
+          decodeSkinZip(package(spineVersion: version)),
+          contains('skin.skel'),
+        );
+      }
+      for (final version in ['4.1.24', '3.8.99', '4.4.10']) {
+        expect(
+          () => decodeSkinZip(package(spineVersion: version)),
+          throwsFormatException,
+        );
+      }
+    },
+  );
   test(
     'keeps a separate preview without adding it to the Spine bundle',
     () async {
@@ -124,6 +147,90 @@ void main() {
     expect(pngSize(png(4096, 3148)), (4096, 3148));
     expect(() => pngSize(Uint8List(33)), throwsFormatException);
     expect(() => pngSize(png(9000, 1)), throwsFormatException);
+  });
+  test('legacy texture is disabled for upgraded built-in layouts without deleting its PNG', () async {
+    SharedPreferences.setMockInitialValues({});
+    final directory = await Directory.systemTemp.createTemp(
+      'aar_texture_layout_',
+    );
+    addTearDown(() => directory.delete(recursive: true));
+    final store = LocalSkinStore.forTesting();
+    await store.initialize(storageDirectory: directory);
+    const id = 'crf_skn_002_0001_01';
+    final original = png(2, 3);
+    await store.importTexture(id, original, original);
+    var notifications = 0;
+    store.addListener(() => notifications++);
+    expect(
+      await store.textureFor(
+        id,
+        currentAtlas: Uint8List.fromList([1]),
+        upgradedBuiltIn: true,
+      ),
+      isNull,
+    );
+    expect(store.usesTexture(id), isFalse);
+    expect(store.textureNeedsReimport(id), isTrue);
+    expect(notifications, 1);
+    final saved = Directory('${directory.path}/imported_skins')
+        .listSync()
+        .whereType<File>()
+        .single;
+    expect(await saved.readAsBytes(), original);
+    await store.setTextureEnabled(id, true);
+    expect(store.usesTexture(id), isFalse);
+    final reloaded = LocalSkinStore.forTesting();
+    await reloaded.initialize(storageDirectory: directory);
+    expect(reloaded.textureNeedsReimport(id), isTrue);
+    expect(reloaded.hasTexture(id), isTrue);
+    await store.importTexture(
+      id,
+      original,
+      original,
+      atlas: Uint8List.fromList([1]),
+    );
+    expect(store.textureNeedsReimport(id), isFalse);
+    expect(
+      await store.textureFor(
+        id,
+        currentAtlas: Uint8List.fromList([1]),
+        upgradedBuiltIn: true,
+      ),
+      original,
+    );
+  });
+  test('texture layout snapshots preserve matching overrides and stop mismatched ones', () async {
+    SharedPreferences.setMockInitialValues({});
+    final directory = await Directory.systemTemp.createTemp(
+      'aar_texture_snapshot_',
+    );
+    addTearDown(() => directory.delete(recursive: true));
+    final store = LocalSkinStore.forTesting();
+    await store.initialize(storageDirectory: directory);
+    final original = png(2, 3);
+    final atlas = Uint8List.fromList(utf8.encode('skin.png\nsize:2,3\n'));
+    await store.importTexture('skin', original, original, atlas: atlas);
+    expect(await store.textureFor('skin', currentAtlas: atlas), original);
+    expect(
+      await store.textureFor(
+        'skin',
+        currentAtlas: Uint8List.fromList([...atlas, 10]),
+      ),
+      isNull,
+    );
+    expect(store.textureNeedsReimport('skin'), isTrue);
+    expect(
+      Directory('${directory.path}/imported_skins')
+          .listSync()
+          .whereType<File>()
+          .length,
+      2,
+    );
+    await store.deleteTexture('skin');
+    expect(Directory('${directory.path}/imported_skins').listSync(), isEmpty);
+    await store.importTexture('local_old', original, original);
+    expect(await store.textureFor('local_old', currentAtlas: atlas), original);
+    expect(store.textureNeedsReimport('local_old'), isFalse);
   });
   test(
     'imports survive restart and texture switches preserve original bytes',

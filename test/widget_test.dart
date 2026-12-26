@@ -2192,17 +2192,22 @@ void main() {
     final seated = characterAppearanceById('seated_01');
     final standing = characterAppearanceById('standing_99');
 
-    expect(characterAppearances, hasLength(8));
+    expect(characterAppearances, hasLength(10));
     expect(
       characterAppearances.where((appearance) => appearance.animated),
-      hasLength(8),
+      hasLength(10),
     );
     expect(
       characterAppearances.where((appearance) => !appearance.animated),
       hasLength(0),
     );
-    expect(seated.idleAnimations, hasLength(20));
-    expect(seated.idleAnimations, contains('motion_A_034_idle'));
+    expect(seated.idleAnimations, [
+      'motion_A_001_idle',
+      'motion_A_002_idle',
+      'motion_A_003_idle',
+      'motion_A_005_idle',
+      'motion_A_007_idle',
+    ]);
     expect(standing.idleAnimations, hasLength(7));
     expect(characterOneShotAnimations, hasLength(12));
     expect(seated.promptDescription, contains('棕色合身皮革马甲'));
@@ -2224,6 +2229,14 @@ void main() {
       'seated_01',
     );
     expect(characterAppearanceById('crf_skn_002_0007_01').hasPreview, isTrue);
+    final santa = characterAppearanceById('crf_skn_002_0009_01');
+    expect(santa.assetName, 'crf_skn_002_0009_01');
+    expect(santa.wakeAppearanceId, santa.id);
+    expect(santa.baseAppearanceId, seated.id);
+    expect(santa.idleAnimations, seated.idleAnimations);
+    expect(santa.hasPreview, isTrue);
+    expect(santa.previewAsset, 'assets/images/skins/crf_skn_002_0009_01.png');
+    expect(santa.promptDescription, contains('圣诞'));
   });
 
   test(
@@ -2328,7 +2341,7 @@ void main() {
       File(standingAppearance.gestureAsset).readAsStringSync(),
     );
 
-    expect(seated, hasLength(140));
+    expect(seated, hasLength(104));
     for (final group in seated) {
       for (final expression in CharacterExpression.values) {
         final paired = group.pairedExpression(expression);
