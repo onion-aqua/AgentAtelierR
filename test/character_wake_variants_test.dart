@@ -87,6 +87,7 @@ void main() {
       'relaxed_shirt_01',
       'crf_skn_002_0004_01',
       'crf_skn_002_0009_01',
+      'crf_skn_002_0010_01',
     ]) {
       expect(
         select({...stretches}, appearance: skin).stretch,
@@ -96,29 +97,30 @@ void main() {
     }
   });
 
-  test('imported and built-in Santa outfits use the same sleeved rig', () {
-    const id = 'local_santa';
-    const base = 'crf_skn_002_0009_01';
-    final record = {'id': id, 'base': base, 'label': 'Santa'};
-    LocalSkinStore.instance.skins.add(record);
-    addTearDown(() {
-      LocalSkinStore.instance.skins.remove(record);
-      characterAppearances.removeWhere((skin) => skin.id == id);
+  for (final base in ['crf_skn_002_0009_01', 'crf_skn_002_0010_01']) {
+    test('imported and built-in $base use the same sleeved rig', () {
+      final id = 'local_$base';
+      final record = {'id': id, 'base': base, 'label': base};
+      LocalSkinStore.instance.skins.add(record);
+      addTearDown(() {
+        LocalSkinStore.instance.skins.remove(record);
+        characterAppearances.removeWhere((skin) => skin.id == id);
+      });
+      registerLocalSkinAppearances();
+      for (final outfit in [base, id]) {
+        final skin = characterAppearanceById(outfit);
+        expect(skin.wakeAppearanceId, base);
+        final wake = select({
+          for (final clip in stretches) 'work/old_motion/${clip}_ignore',
+          'motion_add_F_030_active',
+          'motion_add_G_051_active',
+        }, appearance: skin.wakeAppearanceId);
+        expect(wake.stretch, isNull);
+        expect(wake.yawnLeft, 'motion_add_F_030_active');
+        expect(wake.yawnRight, 'motion_add_G_051_active');
+      }
     });
-    registerLocalSkinAppearances();
-    for (final outfit in [base, id]) {
-      final skin = characterAppearanceById(outfit);
-      expect(skin.wakeAppearanceId, base);
-      final wake = select({
-        for (final clip in stretches) 'work/old_motion/${clip}_ignore',
-        'motion_add_F_030_active',
-        'motion_add_G_051_active',
-      }, appearance: skin.wakeAppearanceId);
-      expect(wake.stretch, isNull);
-      expect(wake.yawnLeft, 'motion_add_F_030_active');
-      expect(wake.yawnRight, 'motion_add_G_051_active');
-    }
-  });
+  }
 
   test(
     'incompatible arms, unknown poses and persistent leg poses skip stretch',

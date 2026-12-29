@@ -1441,9 +1441,9 @@ class SettingsScreenState extends State<SettingsScreen> {
                   title: const Text('AgentAtelierR'),
                   subtitle: Text(
                     language.text(
-                      '版本 1.0.4.8',
-                      'Version 1.0.4.8',
-                      'バージョン 1.0.4.8',
+                      '版本 1.0.4.9',
+                      'Version 1.0.4.9',
+                      'バージョン 1.0.4.9',
                     ),
                   ),
                 ),

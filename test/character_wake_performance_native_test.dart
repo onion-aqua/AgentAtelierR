@@ -86,6 +86,7 @@ void main() {
     '0007_01',
     '0008_01',
     '0009_01',
+    '0010_01',
   ]) {
     final root = 'assets/character/ryza/crf_skn_002_$id/crf_skn_002_$id';
     test(

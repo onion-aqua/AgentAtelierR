@@ -349,6 +349,7 @@ void main() {
     '0007_01',
     '0008_01',
     '0009_01',
+    '0010_01',
   ]) {
     final name = 'crf_skn_002_$id';
     final file = File('assets/character/ryza/$name/${name}_gesture.json');

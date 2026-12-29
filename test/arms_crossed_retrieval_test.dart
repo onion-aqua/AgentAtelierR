@@ -128,6 +128,11 @@ void main() {
       eligible: {'grp_fg_023'},
     ),
     (
+      skin: 'crf_skn_002_0010_01',
+      pose: 'motion_A_001_idle',
+      eligible: {'grp_fg_023'},
+    ),
+    (
       skin: 'crf_skn_002_0001_01',
       pose: 'motion_A_003_idle',
       eligible: {'grp_fg_023'},

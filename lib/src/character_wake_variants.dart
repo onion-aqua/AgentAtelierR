@@ -57,13 +57,14 @@ class CharacterWakeMotions {
     final stretches = <String>[];
     // A B arm stretch cannot be layered over a persistent cross-legged FG
     // hand-rest pose. Other base poses retain their authored arm placement.
-    // The T-shirt and Christmas dress keep their sleeved arms visible when
-    // the legacy stretch clips add a second pair of bare arms.
+    // These sleeved outfits use the paired yawn instead of legacy bare-arm
+    // stretch clips that can duplicate the arms.
     final raisedArmsSupported = !const {
       'standing_99',
       'relaxed_shirt_01',
       'crf_skn_002_0004_01',
       'crf_skn_002_0009_01',
+      'crf_skn_002_0010_01',
     }.contains(appearanceId);
     if (raisedArmsSupported &&
         sittingId == 'sitting_normal' &&

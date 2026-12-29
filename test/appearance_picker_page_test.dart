@@ -1,5 +1,6 @@
 import 'dart:io';
 import 'dart:typed_data';
+import 'dart:ui' as ui;
 
 import 'package:cross_file/cross_file.dart';
 import 'package:flutter/material.dart';
@@ -315,8 +316,22 @@ void main() {
     expect(selected?.id, characterAppearances[1].id);
   });
 
+  test(
+    'the 0010_01 preview decodes as a portrait card, not a texture atlas',
+    () async {
+      final kimono = characterAppearanceById('crf_skn_002_0010_01');
+      final bytes = await File(kimono.previewAsset).readAsBytes();
+      final codec = await ui.instantiateImageCodec(bytes);
+      addTearDown(codec.dispose);
+      final image = (await codec.getNextFrame()).image;
+      addTearDown(image.dispose);
+      expect((image.width, image.height), (700, 900));
+    },
+    skip: !Directory('assets/character/ryza/crf_skn_002_0010_01').existsSync(),
+  );
+
   testWidgets(
-    'the Santa outfit is selectable between the nightdress and import card',
+    'the Santa outfit and kimono are selectable before the import card',
     (tester) async {
       CharacterAppearance? selected;
       await showPicker(
@@ -333,10 +348,21 @@ void main() {
       );
       await tester.pumpAndSettle();
       expect(find.text('圣诞礼裙·红色'), findsOneWidget);
-      expect(find.byKey(const ValueKey('outfit-import-card')), findsOneWidget);
       expect(selected, isNull);
       await tester.tap(find.byKey(const ValueKey('outfit-equip-button')));
       expect(selected?.id, 'crf_skn_002_0009_01');
+
+      await tester.drag(
+        find.byType(AppearancePickerPage),
+        const Offset(-220, 0),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('花纹和服·黑白'), findsOneWidget);
+      expect(find.text('11 / 12'), findsOneWidget);
+      expect(find.byKey(const ValueKey('outfit-import-card')), findsOneWidget);
+      expect(selected?.id, 'crf_skn_002_0009_01');
+      await tester.tap(find.byKey(const ValueKey('outfit-equip-button')));
+      expect(selected?.id, 'crf_skn_002_0010_01');
     },
   );
 

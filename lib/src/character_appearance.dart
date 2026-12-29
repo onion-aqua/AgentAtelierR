@@ -206,6 +206,23 @@ final characterAppearances = <CharacterAppearance>[
       'motion_A_007_idle',
     ],
   ),
+  CharacterAppearance(
+    id: 'crf_skn_002_0010_01',
+    label: '花纹和服·黑白',
+    description: '本地内置的完整 Spine 坐姿服装资源',
+    promptDescription:
+        '莱莎穿着黑白相间的长袖和服，衣襟和裙摆饰有红白花朵，腰间系着黑金色腰带和红色绳结，戴黑色兔耳发带和垂着红穗的花朵发饰；当前是坐姿。',
+    assetName: 'crf_skn_002_0010_01',
+    animated: true,
+    baseAppearanceId: 'seated_01',
+    idleAnimations: [
+      'motion_A_001_idle',
+      'motion_A_002_idle',
+      'motion_A_003_idle',
+      'motion_A_005_idle',
+      'motion_A_007_idle',
+    ],
+  ),
 ];
 
 void registerLocalSkinAppearances() {

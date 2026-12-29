@@ -2192,10 +2192,10 @@ void main() {
     final seated = characterAppearanceById('seated_01');
     final standing = characterAppearanceById('standing_99');
 
-    expect(characterAppearances, hasLength(10));
+    expect(characterAppearances, hasLength(11));
     expect(
       characterAppearances.where((appearance) => appearance.animated),
-      hasLength(10),
+      hasLength(11),
     );
     expect(
       characterAppearances.where((appearance) => !appearance.animated),
@@ -2237,6 +2237,14 @@ void main() {
     expect(santa.hasPreview, isTrue);
     expect(santa.previewAsset, 'assets/images/skins/crf_skn_002_0009_01.png');
     expect(santa.promptDescription, contains('圣诞'));
+    final kimono = characterAppearanceById('crf_skn_002_0010_01');
+    expect(kimono.assetName, 'crf_skn_002_0010_01');
+    expect(kimono.wakeAppearanceId, kimono.id);
+    expect(kimono.baseAppearanceId, seated.id);
+    expect(kimono.idleAnimations, seated.idleAnimations);
+    expect(kimono.hasPreview, isTrue);
+    expect(kimono.previewAsset, 'assets/images/skins/crf_skn_002_0010_01.png');
+    expect(kimono.promptDescription, contains('和服'));
   });
 
   test(
